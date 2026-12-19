@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Monochrome launcher layer for themed icons: the folder with the shield cut out. -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp" android:height="108dp"
+    android:viewportWidth="512" android:viewportHeight="512">
+    <group android:pivotX="256" android:pivotY="256" android:scaleX="0.86" android:scaleY="0.86" android:translateY="8">
+        <path android:fillColor="#FFFFFFFF" android:fillType="evenOdd" android:pathData="M120,210 a18,18 0 0 1 18,-18 h74 a18,18 0 0 1 14,7 l16,20 h132 a18,18 0 0 1 18,18 v142 a20,20 0 0 1 -20,20 h-232 a20,20 0 0 1 -20,-20 z M256,252 L308,272 V314 C308,348 286,372 256,384 C226,372 204,348 204,314 V272 Z"/>
+    </group>
+</vector>

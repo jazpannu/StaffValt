@@ -1,8 +1,28 @@
 <?xml version="1.0" encoding="utf-8"?>
-<layer-list xmlns:android="http://schemas.android.com/apk/res/android">
-    <item
-        android:width="66dp"
-        android:height="66dp"
-        android:drawable="@drawable/ic_app_vault_icon_1797252552825"
-        android:gravity="center" />
-</layer-list>
+<!-- Adaptive icon foreground: documents, a folder and a shield with a check, inside the safe zone. -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:aapt="http://schemas.android.com/aapt"
+    android:width="108dp" android:height="108dp"
+    android:viewportWidth="512" android:viewportHeight="512">
+    <group android:pivotX="256" android:pivotY="256" android:scaleX="0.86" android:scaleY="0.86" android:translateY="8">
+        <group android:rotation="-8" android:pivotX="245" android:pivotY="227">
+            <path android:fillColor="#59FFFFFF" android:pathData="M168,112 h154 a18,18 0 0 1 18,18 v194 a18,18 0 0 1 -18,18 h-154 a18,18 0 0 1 -18,-18 v-194 a18,18 0 0 1 18,-18 z"/>
+        </group>
+        <group android:rotation="5" android:pivotX="267" android:pivotY="219">
+            <path android:fillColor="#99FFFFFF" android:pathData="M190,104 h154 a18,18 0 0 1 18,18 v194 a18,18 0 0 1 -18,18 h-154 a18,18 0 0 1 -18,-18 v-194 a18,18 0 0 1 18,-18 z"/>
+            <path android:fillColor="#594F46E5" android:pathData="M204,134 h98 a6,6 0 0 1 6,6 v0 a6,6 0 0 1 -6,6 h-98 a6,6 0 0 1 -6,-6 v0 a6,6 0 0 1 6,-6 z M203,158 h128 a5,5 0 0 1 5,5 v0 a5,5 0 0 1 -5,5 h-128 a5,5 0 0 1 -5,-5 v0 a5,5 0 0 1 5,-5 z M203,178 h110 a5,5 0 0 1 5,5 v0 a5,5 0 0 1 -5,5 h-110 a5,5 0 0 1 -5,-5 v0 a5,5 0 0 1 5,-5 z"/>
+        </group>
+        <path android:fillColor="#33140F4B" android:pathData="M124,222 a18,18 0 0 1 18,-18 h74 a18,18 0 0 1 14,7 l16,20 h132 a18,18 0 0 1 18,18 v142 a20,20 0 0 1 -20,20 h-232 a20,20 0 0 1 -20,-20 z"/>
+        <path android:fillColor="#FFFFFFFF" android:pathData="M120,210 a18,18 0 0 1 18,-18 h74 a18,18 0 0 1 14,7 l16,20 h132 a18,18 0 0 1 18,18 v142 a20,20 0 0 1 -20,20 h-232 a20,20 0 0 1 -20,-20 z"/>
+        <path android:fillColor="#FFE0E7FF" android:pathData="M120,236 h272 v3 h-272 z"/>
+        <path android:pathData="M256,252 L308,272 V314 C308,348 286,372 256,384 C226,372 204,348 204,314 V272 Z">
+            <aapt:attr name="android:fillColor">
+                <gradient android:type="linear" android:startX="204" android:startY="252" android:endX="308" android:endY="384">
+                    <item android:offset="0" android:color="#FF4F46E5"/>
+                    <item android:offset="1" android:color="#FF7C3AED"/>
+                </gradient>
+            </aapt:attr>
+        </path>
+        <path android:strokeColor="#FFFFFFFF" android:strokeWidth="12" android:strokeLineCap="round" android:strokeLineJoin="round" android:pathData="M234,318 L250,334 L280,302"/>
+    </group>
+</vector>

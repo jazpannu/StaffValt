@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Status bar icon: white folder with the shield cut out. -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="24dp" android:height="24dp"
+    android:viewportWidth="300" android:viewportHeight="300"
+    android:tint="#FFFFFFFF">
+    <group android:translateX="-106" android:translateY="-138">
+        <path android:fillColor="#FFFFFFFF" android:fillType="evenOdd" android:pathData="M120,210 a18,18 0 0 1 18,-18 h74 a18,18 0 0 1 14,7 l16,20 h132 a18,18 0 0 1 18,18 v142 a20,20 0 0 1 -20,20 h-232 a20,20 0 0 1 -20,-20 z M256,252 L308,272 V314 C308,348 286,372 256,384 C226,372 204,348 204,314 V272 Z"/>
+    </group>
+</vector>

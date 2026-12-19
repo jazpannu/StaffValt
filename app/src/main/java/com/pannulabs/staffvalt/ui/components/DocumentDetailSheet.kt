@@ -77,6 +77,7 @@ import androidx.core.content.FileProvider
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import com.pannulabs.staffvalt.data.model.DocFolder
 import com.pannulabs.staffvalt.data.model.DocumentCategory
 import com.pannulabs.staffvalt.data.model.DocumentEntity
 import com.pannulabs.staffvalt.data.model.SyncStatus
@@ -147,7 +148,7 @@ fun DocumentDetailSheet(
     var alsoDeleteFromDrive by remember { mutableStateOf(true) }
 
     val isPersonal = document.category == DocumentCategory.PERSONAL.name
-    val catColor = if (isPersonal) PersonalCatColor else ServiceCatColor
+    val folder = DocFolder.forDocument(document)
 
     ModalBottomSheet(
         onDismissRequest = onDismiss,
@@ -168,26 +169,19 @@ fun DocumentDetailSheet(
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                Surface(
-                    shape = RoundedCornerShape(8.dp),
-                    color = catColor.copy(alpha = 0.15f)
-                ) {
-                    Row(
-                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Icon(
-                            imageVector = if (isPersonal) Icons.Default.Person else Icons.Default.Badge,
-                            contentDescription = null,
-                            tint = catColor,
-                            modifier = Modifier.size(14.dp)
-                        )
-                        Spacer(modifier = Modifier.width(6.dp))
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    FolderIconTile(folder, size = 40.dp, solid = true)
+                    Spacer(modifier = Modifier.width(10.dp))
+                    Column {
                         Text(
-                            text = if (isPersonal) "PERSONAL DOCUMENT" else "SERVICE DOCUMENT",
+                            text = folder.title,
+                            style = MaterialTheme.typography.labelLarge,
+                            color = folder.color
+                        )
+                        Text(
+                            text = if (isPersonal) "Personal file" else "Service record",
                             style = MaterialTheme.typography.labelSmall,
-                            fontWeight = FontWeight.Bold,
-                            color = catColor
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
                     }
                 }
@@ -210,7 +204,7 @@ fun DocumentDetailSheet(
             Text(
                 text = document.docType,
                 style = MaterialTheme.typography.titleSmall,
-                color = MaterialTheme.colorScheme.primary,
+                color = folder.color,
                 fontWeight = FontWeight.SemiBold
             )
 
@@ -381,10 +375,12 @@ fun DocumentDetailSheet(
             )
             Spacer(modifier = Modifier.height(8.dp))
 
-            DetailRow(icon = Icons.Default.Numbers, label = "Document #", value = document.documentNumber ?: "Not specified")
-            DetailRow(icon = Icons.Default.FolderShared, label = "Issuing Authority", value = document.issuingAuthority ?: "Not specified")
-            DetailRow(icon = Icons.Default.CalendarToday, label = "Issue Date", value = document.issueDate ?: "Not specified")
-            DetailRow(icon = Icons.Default.Event, label = "Expiry Date", value = document.expiryDate ?: "No expiry date")
+            DetailRow(icon = Icons.Default.Numbers, label = if (isPersonal) "Document no." else "Order / letter no.", value = document.documentNumber ?: "Not added")
+            DetailRow(icon = Icons.Default.FolderShared, label = "Issued by", value = document.issuingAuthority ?: "Not added")
+            DetailRow(icon = Icons.Default.CalendarToday, label = if (isPersonal) "Issue date" else "Order date", value = prettyDate(document.issueDate) ?: "Not added")
+            if (!document.expiryDate.isNullOrBlank()) {
+                DetailRow(icon = Icons.Default.Event, label = "Valid until", value = prettyDate(document.expiryDate) ?: "")
+            }
 
             if (!document.notes.isNullOrBlank()) {
                 Spacer(modifier = Modifier.height(10.dp))
