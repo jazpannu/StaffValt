@@ -49,9 +49,11 @@ enum class DocFolder(
         listOf("promot", "dpc")
     ),
     MACP(
-        DocumentCategory.SERVICE, "MACP / ACP", "Financial upgradations",
+        DocumentCategory.SERVICE, "MACP / ACP", "1st, 2nd and 3rd financial upgradation",
         listOf(
-            "MACP Order",
+            "1st MACP Order",
+            "2nd MACP Order",
+            "3rd MACP Order",
             "ACP / Time-Scale Order",
             "Pay Fixation on MACP"
         ),
@@ -180,14 +182,5 @@ enum class DocFolder(
         }
 
         fun forDocument(doc: DocumentEntity): DocFolder = forDocument(doc.category, doc.docType)
-
-        /** Types that usually carry an expiry date, so the add form offers one. */
-        val typesWithExpiry = setOf(
-            "Passport",
-            "Driving Licence",
-            "Insurance Policy",
-            "Health Card (CGHS / State)",
-            "Income Certificate"
-        )
     }
 }

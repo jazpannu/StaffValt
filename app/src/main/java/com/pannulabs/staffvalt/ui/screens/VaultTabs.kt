@@ -405,6 +405,11 @@ fun ServiceRecordTab(documents: List<DocumentEntity>, actions: VaultActions) {
         .mapNotNull { ExpiryRules.parse(it.issueDate) }
         .minOrNull()
 
+    // The highest of the three MACP upgradations on file, e.g. "2nd".
+    val macpTypes = service.map { it.docType.lowercase() }.toSet()
+    val macpReached = listOf("3rd", "2nd", "1st").firstOrNull { "$it macp order" in macpTypes }
+        ?: (counts[DocFolder.MACP] ?: 0).toString()
+
     LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(bottom = FabClearance)) {
         item(key = "header") {
             TabHeader("Service record", "Your career, order by order", actions)
@@ -417,7 +422,7 @@ fun ServiceRecordTab(documents: List<DocumentEntity>, actions: VaultActions) {
                 GlanceTile("In service since", joined?.year?.toString() ?: "—", Modifier.weight(1f))
                 GlanceTile("Transfers", (counts[DocFolder.TRANSFER] ?: 0).toString(), Modifier.weight(1f))
                 GlanceTile("Promotions", (counts[DocFolder.PROMOTION] ?: 0).toString(), Modifier.weight(1f))
-                GlanceTile("MACP", (counts[DocFolder.MACP] ?: 0).toString(), Modifier.weight(1f))
+                GlanceTile("MACP", macpReached, Modifier.weight(1f))
             }
         }
         item(key = "filters") {

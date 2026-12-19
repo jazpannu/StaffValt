@@ -35,6 +35,7 @@ class DocFolderTest {
         assertEquals(DocFolder.PAY, service("Annual Appraisal / Increment Letter"))
         assertEquals(DocFolder.TRANSFER, service("Experience & Relieving Letter"))
         assertEquals(DocFolder.MACP, service("2nd MACP sanction"))
+        assertEquals(DocFolder.MACP, service("MACP Order"))
         assertEquals(DocFolder.PROMOTION, service("promotion to Superintendent"))
         assertEquals(DocFolder.OTHER_SERVICE, service("Non-Disclosure Agreement (NDA)"))
 

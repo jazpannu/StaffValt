@@ -21,7 +21,7 @@ class DocumentModelsTest {
         assertTrue(PredefinedDocTypes.personalTypes.contains("Passport"))
         assertTrue(PredefinedDocTypes.personalTypes.contains("PAN Card"))
         assertTrue(PredefinedDocTypes.serviceTypes.contains("First Appointment Letter"))
-        assertTrue(PredefinedDocTypes.serviceTypes.contains("MACP Order"))
+        assertTrue(PredefinedDocTypes.serviceTypes.contains("2nd MACP Order"))
     }
 
     @Test

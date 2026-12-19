@@ -37,11 +37,13 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.CloudUpload
+import androidx.compose.material.icons.filled.CreditCard
 import androidx.compose.material.icons.filled.DocumentScanner
 import androidx.compose.material.icons.filled.Image
 import androidx.compose.material.icons.filled.PictureAsPdf
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FilterChipDefaults
@@ -62,6 +64,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -79,6 +82,7 @@ import com.pannulabs.staffvalt.data.model.DocFolder
 import com.pannulabs.staffvalt.data.model.DocumentCategory
 import com.pannulabs.staffvalt.ui.theme.HeroGradient
 import com.pannulabs.staffvalt.ui.viewmodel.AddPreset
+import kotlinx.coroutines.launch
 
 /** The most pages one scan may hold; enough for a service book or a long order. */
 private const val SCAN_PAGE_LIMIT = 60
@@ -119,8 +123,6 @@ fun AddDocumentSheet(
     var documentNumber by remember { mutableStateOf("") }
     var issuingAuthority by remember { mutableStateOf("") }
     var issueDate by remember { mutableStateOf("") }
-    var expiryDate by remember { mutableStateOf("") }
-    var showExpiry by remember { mutableStateOf(docType in DocFolder.typesWithExpiry) }
     var notes by remember { mutableStateOf("") }
     var autoSyncToDrive by remember { mutableStateOf(isGoogleConnected) }
 
@@ -129,6 +131,7 @@ fun AddDocumentSheet(
     var mimeType by remember { mutableStateOf<String?>(null) }
     var scanUri by remember { mutableStateOf<Uri?>(null) }
     var pageCount by remember { mutableIntStateOf(0) }
+    var idSides by remember { mutableIntStateOf(0) }
 
     val effectiveType = if (useCustomType && customType.isNotBlank()) customType.trim() else docType
     val isService = category == DocumentCategory.SERVICE
@@ -137,6 +140,7 @@ fun AddDocumentSheet(
         // Replacing a scan throws the old temporary PDF away.
         if (scanUri != null && scanUri != uri) onDiscardScan(scanUri)
         scanUri = if (scanned) uri else null
+        idSides = 0
         fileUri = uri
         fileName = name
         mimeType = mime
@@ -150,6 +154,7 @@ fun AddDocumentSheet(
         fileName = null
         mimeType = null
         pageCount = 0
+        idSides = 0
     }
 
     val dismiss = {
@@ -194,7 +199,56 @@ fun AddDocumentSheet(
             }
     }
 
-    LaunchedEffect(Unit) { if (preset.startScan) startScan() }
+    // ID card: two sides scanned as images, then put on one page.
+    val scope = rememberCoroutineScope()
+    var combining by remember { mutableStateOf(false) }
+    val idScanLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.StartIntentSenderForResult()
+    ) { result ->
+        if (result.resultCode != Activity.RESULT_OK) return@rememberLauncherForActivityResult
+        val sides = GmsDocumentScanningResult.fromActivityResultIntent(result.data)?.pages?.map { it.imageUri }.orEmpty()
+        if (sides.isEmpty()) return@rememberLauncherForActivityResult
+        combining = true
+        scope.launch {
+            try {
+                val pdf = IdCardPdf.combine(context, sides)
+                val base = effectiveType.replace(Regex("[^A-Za-z0-9]+"), "_").trim('_').ifBlank { "ID_card" }
+                setFile(Uri.fromFile(pdf), "${base}.pdf", "application/pdf", scanned = true, pages = sides.size.coerceAtMost(2))
+                idSides = sides.size.coerceAtMost(2)
+            } catch (e: Exception) {
+                Toast.makeText(context, "Could not make the ID card PDF: ${e.message}", Toast.LENGTH_LONG).show()
+            } finally {
+                sides.forEach { onDiscardScan(it) }
+                combining = false
+            }
+        }
+    }
+
+    fun startIdScan() {
+        val activity = context.findActivity() ?: return
+        val options = GmsDocumentScannerOptions.Builder()
+            .setGalleryImportAllowed(true)
+            .setPageLimit(2)
+            .setResultFormats(GmsDocumentScannerOptions.RESULT_FORMAT_JPEG)
+            .setScannerMode(GmsDocumentScannerOptions.SCANNER_MODE_FULL)
+            .build()
+        GmsDocumentScanning.getClient(options)
+            .getStartScanIntent(activity)
+            .addOnSuccessListener { sender -> idScanLauncher.launch(IntentSenderRequest.Builder(sender).build()) }
+            .addOnFailureListener { e ->
+                Toast.makeText(
+                    context,
+                    "Scanner not available: ${e.message ?: "Google Play services is needed"}",
+                    Toast.LENGTH_LONG
+                ).show()
+            }
+    }
+
+    LaunchedEffect(Unit) {
+        if (preset.startScan) {
+            if (preset.folder == DocFolder.IDENTITY) startIdScan() else startScan()
+        }
+    }
 
     val photoPicker = rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) { uri ->
         if (uri != null) {
@@ -257,7 +311,6 @@ fun AddDocumentSheet(
                         folder = DocFolder.of(cat).first()
                         docType = folder.types.first()
                         useCustomType = false
-                        showExpiry = docType in DocFolder.typesWithExpiry
                     }
                 },
                 modifier = Modifier.padding(horizontal = 20.dp)
@@ -276,8 +329,7 @@ fun AddDocumentSheet(
                             folder = f
                             docType = f.types.first()
                             useCustomType = false
-                            showExpiry = docType in DocFolder.typesWithExpiry
-                        }
+                            }
                     )
                 }
             }
@@ -294,7 +346,6 @@ fun AddDocumentSheet(
                         onClick = {
                             docType = type
                             useCustomType = false
-                            if (type in DocFolder.typesWithExpiry) showExpiry = true
                         },
                         label = { Text(type) },
                         shape = RoundedCornerShape(50),
@@ -326,8 +377,43 @@ fun AddDocumentSheet(
             SectionLabel("File")
             Column(Modifier.padding(horizontal = 20.dp)) {
                 val uri = fileUri
-                if (uri == null) {
-                    ScanCard(onClick = { startScan() })
+                if (combining) {
+                    Row(Modifier.fillMaxWidth().padding(16.dp), verticalAlignment = Alignment.CenterVertically) {
+                        CircularProgressIndicator(Modifier.size(20.dp), strokeWidth = 2.dp)
+                        Spacer(Modifier.width(12.dp))
+                        Text("Putting both sides on one page…", style = MaterialTheme.typography.bodyMedium)
+                    }
+                } else if (uri == null) {
+                    val idFirst = folder == DocFolder.IDENTITY
+                    if (idFirst) {
+                        ScanCard(
+                            title = "Scan ID card",
+                            text = "Scan the front, then the back. Both sides go on one page, ready to print or share.",
+                            onClick = { startIdScan() },
+                            tag = "scan_id_button"
+                        )
+                    } else {
+                        ScanCard(
+                            title = "Scan with camera",
+                            text = "Scan all pages in one go. Edges are cropped automatically; adjust corners and pick a filter before saving as PDF.",
+                            onClick = { startScan() },
+                            tag = "scan_document_button"
+                        )
+                    }
+                    Spacer(Modifier.height(10.dp))
+                    OutlinedButton(
+                        onClick = { if (idFirst) startScan() else startIdScan() },
+                        modifier = Modifier.fillMaxWidth().height(48.dp),
+                        shape = RoundedCornerShape(14.dp)
+                    ) {
+                        Icon(
+                            if (idFirst) Icons.Default.DocumentScanner else Icons.Default.CreditCard,
+                            contentDescription = null,
+                            modifier = Modifier.size(18.dp)
+                        )
+                        Spacer(Modifier.width(6.dp))
+                        Text(if (idFirst) "Multi-page scan" else "ID card, front and back on one page")
+                    }
                     Spacer(Modifier.height(10.dp))
                     Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                         OutlinedButton(
@@ -355,13 +441,15 @@ fun AddDocumentSheet(
                     AttachedFile(
                         name = fileName ?: "Document",
                         detail = when {
+                            idSides == 2 -> "ID card · front and back on one page"
+                            idSides == 1 -> "ID card · one side"
                             scanUri != null -> "Scanned PDF · $pageCount page${if (pageCount == 1) "" else "s"}"
                             mimeType?.contains("pdf") == true -> "PDF"
                             else -> "Photo"
                         },
                         isPdf = mimeType?.contains("pdf") == true,
                         canRescan = scanUri != null,
-                        onRescan = { startScan() },
+                        onRescan = { if (idSides > 0) startIdScan() else startScan() },
                         onRemove = { clearFile() }
                     )
                 }
@@ -406,18 +494,6 @@ fun AddDocumentSheet(
                     shape = RoundedCornerShape(14.dp),
                     modifier = Modifier.fillMaxWidth().testTag("issuing_authority_input")
                 )
-                if (showExpiry) {
-                    DateField(
-                        label = "Valid until",
-                        value = expiryDate,
-                        onValueChange = { expiryDate = it },
-                        modifier = Modifier.fillMaxWidth().testTag("expiry_date_input")
-                    )
-                } else {
-                    TextButton(onClick = { showExpiry = true }, contentPadding = PaddingValues(0.dp)) {
-                        Text("+ Add an expiry date")
-                    }
-                }
                 OutlinedTextField(
                     value = notes,
                     onValueChange = { notes = it },
@@ -468,7 +544,7 @@ fun AddDocumentSheet(
                         documentNumber.takeIf { it.isNotBlank() },
                         issuingAuthority.takeIf { it.isNotBlank() },
                         issueDate.takeIf { it.isNotBlank() },
-                        expiryDate.takeIf { showExpiry && it.isNotBlank() },
+                        null,
                         notes.takeIf { it.isNotBlank() },
                         fileUri,
                         fileName,
@@ -561,7 +637,7 @@ private fun FolderChoice(folder: DocFolder, selected: Boolean, onClick: () -> Un
 }
 
 @Composable
-private fun ScanCard(onClick: () -> Unit) {
+private fun ScanCard(title: String, text: String, onClick: () -> Unit, tag: String) {
     Box(
         modifier = Modifier
             .fillMaxWidth()
@@ -569,7 +645,7 @@ private fun ScanCard(onClick: () -> Unit) {
             .background(HeroGradient)
             .clickable(onClick = onClick)
             .padding(18.dp)
-            .testTag("scan_document_button")
+            .testTag(tag)
     ) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             Box(
@@ -583,9 +659,9 @@ private fun ScanCard(onClick: () -> Unit) {
             }
             Spacer(Modifier.width(14.dp))
             Column {
-                Text("Scan with camera", style = MaterialTheme.typography.titleMedium, color = Color.White)
+                Text(title, style = MaterialTheme.typography.titleMedium, color = Color.White)
                 Text(
-                    "Scan all pages in one go. Edges are cropped automatically; adjust corners and pick a filter before saving as PDF.",
+                    text,
                     style = MaterialTheme.typography.bodySmall,
                     color = Color.White.copy(alpha = 0.85f)
                 )
