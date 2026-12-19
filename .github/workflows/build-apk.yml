@@ -63,6 +63,11 @@ jobs:
         if: steps.signing.outputs.release != 'true'
         run: gradle --no-configuration-cache :app:assembleDebug
 
+      # The release build runs these checks too; run them here so a debug-only build catches them.
+      - name: Release lint checks
+        if: steps.signing.outputs.release != 'true'
+        run: gradle --no-configuration-cache :app:lintVitalRelease
+
       - name: Run unit tests
         run: gradle --no-configuration-cache :app:testDebugUnitTest
 
