@@ -3,6 +3,7 @@ name: Build APK
 on:
   push:
     branches: [main]
+  pull_request:
   workflow_dispatch:
 
 jobs:
@@ -62,9 +63,27 @@ jobs:
         if: steps.signing.outputs.release != 'true'
         run: gradle --no-configuration-cache :app:assembleDebug
 
+      # The release build runs these checks too; run them here so a debug-only build catches them.
+      - name: Release lint checks
+        if: steps.signing.outputs.release != 'true'
+        run: gradle --no-configuration-cache :app:lintVitalRelease
+
+      - name: Run unit tests
+        run: gradle --no-configuration-cache :app:testDebugUnitTest
+
       - name: Remove keystores
         if: always()
         run: rm -f "$RUNNER_TEMP/upload.jks" debug.keystore
+
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: test-results-and-schemas
+          path: |
+            app/build/reports/tests/
+            app/schemas/
+          retention-days: 7
+          if-no-files-found: ignore
 
       - uses: actions/upload-artifact@v4
         with:
