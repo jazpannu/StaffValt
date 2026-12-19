@@ -19,9 +19,9 @@ class DocumentModelsTest {
     @Test
     fun predefinedDocTypes_containExpectedTypes() {
         assertTrue(PredefinedDocTypes.personalTypes.contains("Passport"))
-        assertTrue(PredefinedDocTypes.personalTypes.contains("PAN / Tax ID"))
-        assertTrue(PredefinedDocTypes.serviceTypes.contains("Offer Letter"))
-        assertTrue(PredefinedDocTypes.serviceTypes.contains("Salary Slip / Pay Stub"))
+        assertTrue(PredefinedDocTypes.personalTypes.contains("PAN Card"))
+        assertTrue(PredefinedDocTypes.serviceTypes.contains("First Appointment Letter"))
+        assertTrue(PredefinedDocTypes.serviceTypes.contains("MACP Order"))
     }
 
     @Test

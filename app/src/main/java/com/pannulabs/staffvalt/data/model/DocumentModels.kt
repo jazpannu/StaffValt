@@ -4,8 +4,8 @@ import androidx.room.Entity
 import androidx.room.PrimaryKey
 
 enum class DocumentCategory(val displayName: String, val description: String) {
-    PERSONAL("Personal Documents", "Identity, Education, Medical, Tax & Banking"),
-    SERVICE("Service Documents", "Employment, Contracts, Payroll, Appraisals & Badges")
+    PERSONAL("Personal Documents", "Identity, education, certificates, bank & health"),
+    SERVICE("Service Documents", "Appointment, transfers, promotions, MACP & increments")
 }
 
 enum class SyncStatus(val label: String) {
@@ -16,35 +16,10 @@ enum class SyncStatus(val label: String) {
     ERROR("Sync Failed")
 }
 
+/** Every standard type, by category, in folder order. See [DocFolder]. */
 object PredefinedDocTypes {
-    val personalTypes = listOf(
-        "Passport",
-        "National ID / Aadhaar / SSN",
-        "Driver's License",
-        "PAN / Tax ID",
-        "Educational Degree / Diploma",
-        "Academic Transcript",
-        "Health & Medical Insurance",
-        "Banking & Cancelled Cheque",
-        "Address Proof / Utility Bill",
-        "Personal Certificate",
-        "Other Personal Document"
-    )
-
-    val serviceTypes = listOf(
-        "Offer Letter",
-        "Employment Contract / Agreement",
-        "Joining & Appointment Letter",
-        "Salary Slip / Pay Stub",
-        "Annual Appraisal / Increment Letter",
-        "Experience & Relieving Letter",
-        "Professional Certification / Badge",
-        "Non-Disclosure Agreement (NDA)",
-        "Employee ID / Badge Scan",
-        "Leave / Deputation Approval",
-        "Company Policy Acknowledgment",
-        "Other Service Document"
-    )
+    val personalTypes: List<String> = DocFolder.of(DocumentCategory.PERSONAL).flatMap { it.types }
+    val serviceTypes: List<String> = DocFolder.of(DocumentCategory.SERVICE).flatMap { it.types }
 }
 
 @Entity(tableName = "employee_documents")

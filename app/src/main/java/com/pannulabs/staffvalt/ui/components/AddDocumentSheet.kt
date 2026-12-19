@@ -1,16 +1,26 @@
 package com.pannulabs.staffvalt.ui.components
 
+import android.app.Activity
+import android.content.Context
+import android.content.ContextWrapper
 import android.net.Uri
 import android.provider.OpenableColumns
+import android.widget.Toast
 import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.IntentSenderRequest
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -19,58 +29,64 @@ import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.AttachFile
-import androidx.compose.material.icons.filled.Badge
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.CloudUpload
-import androidx.compose.material.icons.filled.Description
+import androidx.compose.material.icons.filled.DocumentScanner
 import androidx.compose.material.icons.filled.Image
-import androidx.compose.material.icons.filled.Person
 import androidx.compose.material.icons.filled.PictureAsPdf
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
-import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.ExposedDropdownMenuBox
-import androidx.compose.material3.ExposedDropdownMenuDefaults
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
-import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
+import com.google.mlkit.vision.documentscanner.GmsDocumentScannerOptions
+import com.google.mlkit.vision.documentscanner.GmsDocumentScanning
+import com.google.mlkit.vision.documentscanner.GmsDocumentScanningResult
+import com.pannulabs.staffvalt.data.model.DocFolder
 import com.pannulabs.staffvalt.data.model.DocumentCategory
-import com.pannulabs.staffvalt.data.model.PredefinedDocTypes
-import com.pannulabs.staffvalt.ui.theme.PersonalCatColor
-import com.pannulabs.staffvalt.ui.theme.PrimaryBlue
-import com.pannulabs.staffvalt.ui.theme.ServiceCatColor
+import com.pannulabs.staffvalt.ui.theme.HeroGradient
+import com.pannulabs.staffvalt.ui.viewmodel.AddPreset
 
-@OptIn(ExperimentalMaterial3Api::class)
+/** The most pages one scan may hold; enough for a service book or a long order. */
+private const val SCAN_PAGE_LIMIT = 60
+
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
 fun AddDocumentSheet(
+    preset: AddPreset,
     onDismiss: () -> Unit,
     onSave: (
         title: String,
@@ -86,461 +102,492 @@ fun AddDocumentSheet(
         mimeType: String?,
         autoSync: Boolean
     ) -> Unit,
+    onDiscardScan: (Uri?) -> Unit,
     isGoogleConnected: Boolean,
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
 
-    var selectedCategory by remember { mutableStateOf(DocumentCategory.PERSONAL) }
-    var docTypeExpanded by remember { mutableStateOf(false) }
+    var category by remember { mutableStateOf(preset.folder?.category ?: preset.category) }
+    var folder by remember { mutableStateOf(preset.folder ?: DocFolder.of(category).first()) }
+    var docType by remember { mutableStateOf(preset.docType ?: folder.types.first()) }
+    var customType by remember { mutableStateOf("") }
+    var useCustomType by remember { mutableStateOf(false) }
 
-    val currentTypes = if (selectedCategory == DocumentCategory.PERSONAL) {
-        PredefinedDocTypes.personalTypes
-    } else {
-        PredefinedDocTypes.serviceTypes
-    }
-
-    var selectedDocType by remember(selectedCategory) { mutableStateOf(currentTypes.first()) }
     var title by remember { mutableStateOf("") }
     var documentNumber by remember { mutableStateOf("") }
     var issuingAuthority by remember { mutableStateOf("") }
     var issueDate by remember { mutableStateOf("") }
     var expiryDate by remember { mutableStateOf("") }
+    var showExpiry by remember { mutableStateOf(docType in DocFolder.typesWithExpiry) }
     var notes by remember { mutableStateOf("") }
     var autoSyncToDrive by remember { mutableStateOf(isGoogleConnected) }
 
-    var selectedFileUri by remember { mutableStateOf<Uri?>(null) }
-    var selectedFileName by remember { mutableStateOf<String?>(null) }
-    var selectedMimeType by remember { mutableStateOf<String?>(null) }
+    var fileUri by remember { mutableStateOf<Uri?>(null) }
+    var fileName by remember { mutableStateOf<String?>(null) }
+    var mimeType by remember { mutableStateOf<String?>(null) }
+    var scanUri by remember { mutableStateOf<Uri?>(null) }
+    var pageCount by remember { mutableIntStateOf(0) }
 
-    // Pick photo/scan launcher
-    val photoPickerLauncher = rememberLauncherForActivityResult(
-        contract = ActivityResultContracts.PickVisualMedia()
-    ) { uri ->
-        if (uri != null) {
-            selectedFileUri = uri
-            selectedMimeType = context.contentResolver.getType(uri) ?: "image/jpeg"
-            selectedFileName = queryFileName(context, uri) ?: "Document_Scan.jpg"
-            if (title.isBlank()) {
-                title = selectedDocType
+    val effectiveType = if (useCustomType && customType.isNotBlank()) customType.trim() else docType
+    val isService = category == DocumentCategory.SERVICE
+
+    fun setFile(uri: Uri, name: String, mime: String, scanned: Boolean, pages: Int) {
+        // Replacing a scan throws the old temporary PDF away.
+        if (scanUri != null && scanUri != uri) onDiscardScan(scanUri)
+        scanUri = if (scanned) uri else null
+        fileUri = uri
+        fileName = name
+        mimeType = mime
+        pageCount = pages
+    }
+
+    fun clearFile() {
+        onDiscardScan(scanUri)
+        scanUri = null
+        fileUri = null
+        fileName = null
+        mimeType = null
+        pageCount = 0
+    }
+
+    val dismiss = {
+        onDiscardScan(scanUri)
+        onDismiss()
+    }
+
+    // Camera scanner (ML Kit): batch pages, auto edge detection, corner adjust, filters, PDF out.
+    val scanLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.StartIntentSenderForResult()
+    ) { result ->
+        if (result.resultCode == Activity.RESULT_OK) {
+            val pdf = GmsDocumentScanningResult.fromActivityResultIntent(result.data)?.pdf
+            if (pdf != null) {
+                val base = effectiveType.replace(Regex("[^A-Za-z0-9]+"), "_").trim('_').ifBlank { "Scan" }
+                setFile(pdf.uri, "${base}_scan.pdf", "application/pdf", scanned = true, pages = pdf.pageCount)
             }
         }
     }
 
-    // Pick document (PDF / all files) launcher
-    val docPickerLauncher = rememberLauncherForActivityResult(
-        contract = ActivityResultContracts.OpenDocument()
-    ) { uri ->
-        if (uri != null) {
-            selectedFileUri = uri
-            selectedMimeType = context.contentResolver.getType(uri) ?: "application/pdf"
-            selectedFileName = queryFileName(context, uri) ?: "Document_File.pdf"
-            if (title.isBlank()) {
-                title = selectedDocType
+    fun startScan() {
+        val activity = context.findActivity()
+        if (activity == null) {
+            Toast.makeText(context, "The scanner can't open here.", Toast.LENGTH_SHORT).show()
+            return
+        }
+        val options = GmsDocumentScannerOptions.Builder()
+            .setGalleryImportAllowed(true)
+            .setPageLimit(SCAN_PAGE_LIMIT)
+            .setResultFormats(GmsDocumentScannerOptions.RESULT_FORMAT_PDF)
+            .setScannerMode(GmsDocumentScannerOptions.SCANNER_MODE_FULL)
+            .build()
+        GmsDocumentScanning.getClient(options)
+            .getStartScanIntent(activity)
+            .addOnSuccessListener { sender -> scanLauncher.launch(IntentSenderRequest.Builder(sender).build()) }
+            .addOnFailureListener { e ->
+                Toast.makeText(
+                    context,
+                    "Scanner not available: ${e.message ?: "Google Play services is needed"}",
+                    Toast.LENGTH_LONG
+                ).show()
             }
+    }
+
+    LaunchedEffect(Unit) { if (preset.startScan) startScan() }
+
+    val photoPicker = rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) { uri ->
+        if (uri != null) {
+            setFile(
+                uri,
+                queryFileName(context, uri) ?: "Photo.jpg",
+                context.contentResolver.getType(uri) ?: "image/jpeg",
+                scanned = false,
+                pages = 1
+            )
+        }
+    }
+    val filePicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        if (uri != null) {
+            setFile(
+                uri,
+                queryFileName(context, uri) ?: "Document.pdf",
+                context.contentResolver.getType(uri) ?: "application/pdf",
+                scanned = false,
+                pages = 0
+            )
         }
     }
 
     ModalBottomSheet(
-        onDismissRequest = onDismiss,
+        onDismissRequest = dismiss,
         sheetState = sheetState,
-        containerColor = MaterialTheme.colorScheme.surface,
+        containerColor = MaterialTheme.colorScheme.background,
         modifier = modifier.navigationBarsPadding()
     ) {
         Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 20.dp)
                 .verticalScroll(rememberScrollState())
                 .padding(bottom = 32.dp)
         ) {
-            // Header
             Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
+                modifier = Modifier.fillMaxWidth().padding(horizontal = 20.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                Column {
+                Column(Modifier.weight(1f)) {
+                    Text("Add document", style = MaterialTheme.typography.headlineSmall)
                     Text(
-                        text = "Add Employee Document",
-                        style = MaterialTheme.typography.titleLarge,
-                        fontWeight = FontWeight.Bold,
-                        color = MaterialTheme.colorScheme.onSurface
-                    )
-                    Text(
-                        text = "Save personal or service records with Google Drive backup",
+                        "Pick where it belongs, then scan or attach it",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
                 }
-
-                IconButton(onClick = onDismiss) {
-                    Icon(imageVector = Icons.Default.Close, contentDescription = "Close")
-                }
+                IconButton(onClick = dismiss) { Icon(Icons.Default.Close, contentDescription = "Close") }
             }
 
-            Spacer(modifier = Modifier.height(16.dp))
+            Spacer(Modifier.height(16.dp))
 
-            // Category Selection (Personal vs Service)
-            Text(
-                text = "Document Category",
-                style = MaterialTheme.typography.labelMedium,
-                fontWeight = FontWeight.Bold,
-                color = MaterialTheme.colorScheme.onSurface
-            )
-
-            Spacer(modifier = Modifier.height(8.dp))
-
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(10.dp)
-            ) {
-                // Personal Option
-                CategorySelectOption(
-                    title = "Personal Document",
-                    subtitle = "ID, Degree, Medical, Tax",
-                    icon = Icons.Default.Person,
-                    color = PersonalCatColor,
-                    isSelected = selectedCategory == DocumentCategory.PERSONAL,
-                    onClick = {
-                        selectedCategory = DocumentCategory.PERSONAL
-                        selectedDocType = PredefinedDocTypes.personalTypes.first()
-                    },
-                    modifier = Modifier.weight(1f).testTag("select_category_personal")
-                )
-
-                // Service Option
-                CategorySelectOption(
-                    title = "Service Document",
-                    subtitle = "Contract, Payroll, Appraisal",
-                    icon = Icons.Default.Badge,
-                    color = ServiceCatColor,
-                    isSelected = selectedCategory == DocumentCategory.SERVICE,
-                    onClick = {
-                        selectedCategory = DocumentCategory.SERVICE
-                        selectedDocType = PredefinedDocTypes.serviceTypes.first()
-                    },
-                    modifier = Modifier.weight(1f).testTag("select_category_service")
-                )
-            }
-
-            Spacer(modifier = Modifier.height(16.dp))
-
-            // Document Type Dropdown
-            Text(
-                text = "Document Type",
-                style = MaterialTheme.typography.labelMedium,
-                fontWeight = FontWeight.Bold,
-                color = MaterialTheme.colorScheme.onSurface
-            )
-
-            Spacer(modifier = Modifier.height(6.dp))
-
-            ExposedDropdownMenuBox(
-                expanded = docTypeExpanded,
-                onExpandedChange = { docTypeExpanded = !docTypeExpanded },
-                modifier = Modifier.fillMaxWidth()
-            ) {
-                OutlinedTextField(
-                    value = selectedDocType,
-                    onValueChange = {},
-                    readOnly = true,
-                    trailingIcon = { ExposedDropdownMenuDefaults.TrailingIcon(expanded = docTypeExpanded) },
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .menuAnchor()
-                        .testTag("doc_type_dropdown"),
-                    shape = RoundedCornerShape(12.dp)
-                )
-
-                ExposedDropdownMenu(
-                    expanded = docTypeExpanded,
-                    onDismissRequest = { docTypeExpanded = false }
-                ) {
-                    currentTypes.forEach { type ->
-                        DropdownMenuItem(
-                            text = { Text(type, style = MaterialTheme.typography.bodyMedium) },
-                            onClick = {
-                                selectedDocType = type
-                                if (title.isBlank()) title = type
-                                docTypeExpanded = false
-                            }
-                        )
+            // Service record or personal file
+            CategorySwitch(
+                selected = category,
+                onSelect = { cat ->
+                    if (cat != category) {
+                        category = cat
+                        folder = DocFolder.of(cat).first()
+                        docType = folder.types.first()
+                        useCustomType = false
+                        showExpiry = docType in DocFolder.typesWithExpiry
                     }
+                },
+                modifier = Modifier.padding(horizontal = 20.dp)
+            )
+
+            SectionLabel("Folder")
+            LazyRow(
+                contentPadding = PaddingValues(horizontal = 20.dp),
+                horizontalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                items(DocFolder.of(category), key = { it.name }) { f ->
+                    FolderChoice(
+                        folder = f,
+                        selected = f == folder,
+                        onClick = {
+                            folder = f
+                            docType = f.types.first()
+                            useCustomType = false
+                            showExpiry = docType in DocFolder.typesWithExpiry
+                        }
+                    )
                 }
             }
 
-            Spacer(modifier = Modifier.height(14.dp))
+            SectionLabel("Document type")
+            FlowRow(
+                modifier = Modifier.padding(horizontal = 20.dp),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalArrangement = Arrangement.spacedBy(0.dp)
+            ) {
+                folder.types.forEach { type ->
+                    FilterChip(
+                        selected = !useCustomType && docType == type,
+                        onClick = {
+                            docType = type
+                            useCustomType = false
+                            if (type in DocFolder.typesWithExpiry) showExpiry = true
+                        },
+                        label = { Text(type) },
+                        shape = RoundedCornerShape(50),
+                        colors = FilterChipDefaults.filterChipColors(
+                            selectedContainerColor = folder.color.copy(alpha = 0.16f),
+                            selectedLabelColor = folder.color
+                        )
+                    )
+                }
+                FilterChip(
+                    selected = useCustomType,
+                    onClick = { useCustomType = true },
+                    label = { Text("Something else…") },
+                    shape = RoundedCornerShape(50)
+                )
+            }
+            AnimatedVisibility(useCustomType) {
+                OutlinedTextField(
+                    value = customType,
+                    onValueChange = { customType = it },
+                    label = { Text("Type of document") },
+                    placeholder = { Text(if (isService) "e.g. Re-employment order" else "e.g. Ration card") },
+                    singleLine = true,
+                    shape = RoundedCornerShape(14.dp),
+                    modifier = Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 6.dp)
+                )
+            }
 
-            // Title Input
-            OutlinedTextField(
-                value = title,
-                onValueChange = { title = it },
-                label = { Text("Document Title *") },
-                placeholder = { Text("e.g. Passport 2024, May Pay Slip") },
-                singleLine = true,
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .testTag("doc_title_input"),
-                shape = RoundedCornerShape(12.dp)
-            )
+            SectionLabel("File")
+            Column(Modifier.padding(horizontal = 20.dp)) {
+                val uri = fileUri
+                if (uri == null) {
+                    ScanCard(onClick = { startScan() })
+                    Spacer(Modifier.height(10.dp))
+                    Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                        OutlinedButton(
+                            onClick = {
+                                photoPicker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
+                            },
+                            modifier = Modifier.weight(1f).height(48.dp).testTag("pick_photo_button"),
+                            shape = RoundedCornerShape(14.dp)
+                        ) {
+                            Icon(Icons.Default.Image, contentDescription = null, modifier = Modifier.size(18.dp))
+                            Spacer(Modifier.width(6.dp))
+                            Text("Photo")
+                        }
+                        OutlinedButton(
+                            onClick = { filePicker.launch(arrayOf("application/pdf", "image/*")) },
+                            modifier = Modifier.weight(1f).height(48.dp).testTag("pick_document_button"),
+                            shape = RoundedCornerShape(14.dp)
+                        ) {
+                            Icon(Icons.Default.PictureAsPdf, contentDescription = null, modifier = Modifier.size(18.dp))
+                            Spacer(Modifier.width(6.dp))
+                            Text("PDF file")
+                        }
+                    }
+                } else {
+                    AttachedFile(
+                        name = fileName ?: "Document",
+                        detail = when {
+                            scanUri != null -> "Scanned PDF · $pageCount page${if (pageCount == 1) "" else "s"}"
+                            mimeType?.contains("pdf") == true -> "PDF"
+                            else -> "Photo"
+                        },
+                        isPdf = mimeType?.contains("pdf") == true,
+                        canRescan = scanUri != null,
+                        onRescan = { startScan() },
+                        onRemove = { clearFile() }
+                    )
+                }
+            }
 
-            Spacer(modifier = Modifier.height(12.dp))
-
-            // Document Number & Issuing Authority Row
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(10.dp)
+            SectionLabel("Details")
+            Column(
+                modifier = Modifier.padding(horizontal = 20.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
             ) {
                 OutlinedTextField(
-                    value = documentNumber,
-                    onValueChange = { documentNumber = it },
-                    label = { Text("Document / ID #") },
-                    placeholder = { Text("e.g. P987123") },
+                    value = title,
+                    onValueChange = { title = it },
+                    label = { Text("Name (optional)") },
+                    placeholder = { Text(effectiveType) },
                     singleLine = true,
-                    modifier = Modifier
-                        .weight(1f)
-                        .testTag("doc_number_input"),
-                    shape = RoundedCornerShape(12.dp)
+                    shape = RoundedCornerShape(14.dp),
+                    modifier = Modifier.fillMaxWidth().testTag("doc_title_input")
                 )
-
+                Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                    OutlinedTextField(
+                        value = documentNumber,
+                        onValueChange = { documentNumber = it },
+                        label = { Text(if (isService) "Order / letter no." else "Document no.") },
+                        singleLine = true,
+                        shape = RoundedCornerShape(14.dp),
+                        modifier = Modifier.weight(1f).testTag("doc_number_input")
+                    )
+                    DateField(
+                        label = if (isService) "Order date" else "Issue date",
+                        value = issueDate,
+                        onValueChange = { issueDate = it },
+                        modifier = Modifier.weight(1f).testTag("issue_date_input")
+                    )
+                }
                 OutlinedTextField(
                     value = issuingAuthority,
                     onValueChange = { issuingAuthority = it },
-                    label = { Text("Issuing Employer / Dept") },
-                    placeholder = { Text("e.g. Acme Corp") },
+                    label = { Text(if (isService) "Issued by (office / authority)" else "Issued by") },
+                    placeholder = { Text(if (isService) "e.g. Director of Education, Punjab" else "e.g. UIDAI") },
                     singleLine = true,
-                    modifier = Modifier
-                        .weight(1f)
-                        .testTag("issuing_authority_input"),
-                    shape = RoundedCornerShape(12.dp)
+                    shape = RoundedCornerShape(14.dp),
+                    modifier = Modifier.fillMaxWidth().testTag("issuing_authority_input")
                 )
-            }
-
-            Spacer(modifier = Modifier.height(12.dp))
-
-            // Dates: Issue Date & Expiry Date
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(10.dp)
-            ) {
-                DateField(
-                    label = "Issue Date",
-                    value = issueDate,
-                    onValueChange = { issueDate = it },
-                    modifier = Modifier
-                        .weight(1f)
-                        .testTag("issue_date_input")
-                )
-
-                DateField(
-                    label = "Expiry Date",
-                    value = expiryDate,
-                    onValueChange = { expiryDate = it },
-                    modifier = Modifier
-                        .weight(1f)
-                        .testTag("expiry_date_input")
-                )
-            }
-
-            Spacer(modifier = Modifier.height(14.dp))
-
-            // File Attachment Section
-            Text(
-                text = "Attach Document File / Scan",
-                style = MaterialTheme.typography.labelMedium,
-                fontWeight = FontWeight.Bold,
-                color = MaterialTheme.colorScheme.onSurface
-            )
-
-            Spacer(modifier = Modifier.height(8.dp))
-
-            if (selectedFileUri == null) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(10.dp)
-                ) {
-                    OutlinedButton(
-                        onClick = {
-                            photoPickerLauncher.launch(
-                                PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
-                            )
-                        },
-                        modifier = Modifier
-                            .weight(1f)
-                            .testTag("pick_photo_button"),
-                        shape = RoundedCornerShape(10.dp)
-                    ) {
-                        Icon(
-                            imageVector = Icons.Default.Image,
-                            contentDescription = null,
-                            modifier = Modifier.size(16.dp)
-                        )
-                        Spacer(modifier = Modifier.width(6.dp))
-                        Text("Photo / Scan", fontSize = 12.sp)
-                    }
-
-                    OutlinedButton(
-                        onClick = {
-                            docPickerLauncher.launch(
-                                arrayOf("application/pdf", "image/*", "text/*")
-                            )
-                        },
-                        modifier = Modifier
-                            .weight(1f)
-                            .testTag("pick_document_button"),
-                        shape = RoundedCornerShape(10.dp)
-                    ) {
-                        Icon(
-                            imageVector = Icons.Default.PictureAsPdf,
-                            contentDescription = null,
-                            modifier = Modifier.size(16.dp)
-                        )
-                        Spacer(modifier = Modifier.width(6.dp))
-                        Text("PDF / File", fontSize = 12.sp)
+                if (showExpiry) {
+                    DateField(
+                        label = "Valid until",
+                        value = expiryDate,
+                        onValueChange = { expiryDate = it },
+                        modifier = Modifier.fillMaxWidth().testTag("expiry_date_input")
+                    )
+                } else {
+                    TextButton(onClick = { showExpiry = true }, contentPadding = PaddingValues(0.dp)) {
+                        Text("+ Add an expiry date")
                     }
                 }
-            } else {
-                Surface(
-                    shape = RoundedCornerShape(10.dp),
-                    color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f),
-                    border = androidx.compose.foundation.BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
-                    modifier = Modifier.fillMaxWidth()
-                ) {
-                    Row(
-                        modifier = Modifier.padding(10.dp),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Icon(
-                            imageVector = if (selectedMimeType?.contains("pdf") == true) Icons.Default.PictureAsPdf else Icons.Default.Image,
-                            contentDescription = null,
-                            tint = PrimaryBlue,
-                            modifier = Modifier.size(24.dp)
-                        )
-                        Spacer(modifier = Modifier.width(8.dp))
-                        Column(modifier = Modifier.weight(1f)) {
-                            Text(
-                                text = selectedFileName ?: "Selected Document",
-                                style = MaterialTheme.typography.labelMedium,
-                                fontWeight = FontWeight.Bold,
-                                color = MaterialTheme.colorScheme.onSurface
-                            )
-                            Text(
-                                text = selectedMimeType ?: "Ready to upload",
-                                style = MaterialTheme.typography.labelSmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                            )
-                        }
-                        IconButton(onClick = {
-                            selectedFileUri = null
-                            selectedFileName = null
-                            selectedMimeType = null
-                        }) {
-                            Icon(
-                                imageVector = Icons.Default.Close,
-                                contentDescription = "Remove file",
-                                modifier = Modifier.size(18.dp)
-                            )
-                        }
-                    }
-                }
+                OutlinedTextField(
+                    value = notes,
+                    onValueChange = { notes = it },
+                    label = { Text("Notes") },
+                    placeholder = { Text(if (isService) "e.g. Posted at GSSS Ludhiana" else "Optional") },
+                    maxLines = 3,
+                    shape = RoundedCornerShape(14.dp),
+                    modifier = Modifier.fillMaxWidth().testTag("doc_notes_input")
+                )
             }
 
-            Spacer(modifier = Modifier.height(14.dp))
-
-            // Notes
-            OutlinedTextField(
-                value = notes,
-                onValueChange = { notes = it },
-                label = { Text("Notes / Comments") },
-                placeholder = { Text("Optional notes or reminders...") },
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .testTag("doc_notes_input"),
-                maxLines = 3,
-                shape = RoundedCornerShape(12.dp)
-            )
-
-            Spacer(modifier = Modifier.height(16.dp))
-
-            // Google Drive Auto-Sync Switch
+            Spacer(Modifier.height(16.dp))
             Surface(
-                shape = RoundedCornerShape(12.dp),
-                color = PrimaryBlue.copy(alpha = 0.08f),
-                modifier = Modifier.fillMaxWidth()
+                shape = RoundedCornerShape(18.dp),
+                color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.6f),
+                modifier = Modifier.fillMaxWidth().padding(horizontal = 20.dp)
             ) {
                 Row(
                     modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Icon(
-                        imageVector = Icons.Default.CloudUpload,
-                        contentDescription = "Auto-sync to Drive",
-                        tint = PrimaryBlue,
-                        modifier = Modifier.size(22.dp)
-                    )
-
-                    Spacer(modifier = Modifier.width(10.dp))
-
-                    Column(modifier = Modifier.weight(1f)) {
+                    Icon(Icons.Default.CloudUpload, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
+                    Spacer(Modifier.width(12.dp))
+                    Column(Modifier.weight(1f)) {
+                        Text("Back up to Google Drive", style = MaterialTheme.typography.labelLarge)
                         Text(
-                            text = "Auto-Sync to Google Drive",
-                            style = MaterialTheme.typography.labelMedium,
-                            fontWeight = FontWeight.Bold,
-                            color = MaterialTheme.colorScheme.onSurface
-                        )
-                        Text(
-                            text = if (isGoogleConnected) "Uploads to 'StaffVault Documents' folder immediately on save" else "Requires connecting Google Account",
+                            if (isGoogleConnected) "Uploads right after saving" else "Connect Google Drive in settings first",
                             style = MaterialTheme.typography.labelSmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
                     }
-
                     Switch(
                         checked = autoSyncToDrive,
                         onCheckedChange = { autoSyncToDrive = it },
-                        modifier = Modifier.testTag("auto_sync_switch"),
-                        colors = SwitchDefaults.colors(
-                            checkedThumbColor = PrimaryBlue,
-                            checkedTrackColor = PrimaryBlue.copy(alpha = 0.5f)
-                        )
+                        enabled = isGoogleConnected,
+                        modifier = Modifier.testTag("auto_sync_switch")
                     )
                 }
             }
 
-            Spacer(modifier = Modifier.height(20.dp))
-
-            // Save Button
+            Spacer(Modifier.height(20.dp))
             Button(
                 onClick = {
-                    val finalTitle = if (title.isNotBlank()) title.trim() else selectedDocType
                     onSave(
-                        finalTitle,
-                        selectedCategory.name,
-                        selectedDocType,
+                        title.trim().ifBlank { effectiveType },
+                        category.name,
+                        effectiveType,
                         documentNumber.takeIf { it.isNotBlank() },
                         issuingAuthority.takeIf { it.isNotBlank() },
                         issueDate.takeIf { it.isNotBlank() },
-                        expiryDate.takeIf { it.isNotBlank() },
+                        expiryDate.takeIf { showExpiry && it.isNotBlank() },
                         notes.takeIf { it.isNotBlank() },
-                        selectedFileUri,
-                        selectedFileName,
-                        selectedMimeType,
-                        autoSyncToDrive
+                        fileUri,
+                        fileName,
+                        mimeType,
+                        autoSyncToDrive && isGoogleConnected
                     )
                 },
+                enabled = !useCustomType || customType.isNotBlank(),
                 modifier = Modifier
                     .fillMaxWidth()
-                    .height(50.dp)
+                    .padding(horizontal = 20.dp)
+                    .height(56.dp)
                     .testTag("save_document_button"),
-                shape = RoundedCornerShape(12.dp),
-                colors = ButtonDefaults.buttonColors(containerColor = PrimaryBlue)
+                shape = RoundedCornerShape(18.dp)
             ) {
+                Text("Save to ${folder.title}", style = MaterialTheme.typography.titleSmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            }
+        }
+    }
+}
+
+@Composable
+private fun SectionLabel(text: String) {
+    Text(
+        text = text.uppercase(),
+        style = MaterialTheme.typography.labelMedium,
+        fontWeight = FontWeight.Bold,
+        color = MaterialTheme.colorScheme.onSurfaceVariant,
+        modifier = Modifier.padding(start = 20.dp, end = 20.dp, top = 20.dp, bottom = 8.dp)
+    )
+}
+
+/** Two big pills: Service record and Personal. */
+@Composable
+fun CategorySwitch(selected: DocumentCategory, onSelect: (DocumentCategory) -> Unit, modifier: Modifier = Modifier) {
+    Surface(
+        shape = RoundedCornerShape(50),
+        color = MaterialTheme.colorScheme.surfaceVariant,
+        modifier = modifier.fillMaxWidth()
+    ) {
+        Row(Modifier.padding(4.dp)) {
+            listOf(DocumentCategory.SERVICE to "Service record", DocumentCategory.PERSONAL to "Personal").forEach { (cat, label) ->
+                val isSel = cat == selected
+                val bg by animateColorAsState(if (isSel) MaterialTheme.colorScheme.surface else Color.Transparent, label = "pill")
+                Box(
+                    modifier = Modifier
+                        .weight(1f)
+                        .clip(RoundedCornerShape(50))
+                        .background(bg)
+                        .clickable { onSelect(cat) }
+                        .padding(vertical = 10.dp)
+                        .testTag("select_category_${cat.name.lowercase()}"),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Text(
+                        label,
+                        style = MaterialTheme.typography.labelLarge,
+                        color = if (isSel) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun FolderChoice(folder: DocFolder, selected: Boolean, onClick: () -> Unit) {
+    Surface(
+        shape = RoundedCornerShape(18.dp),
+        color = if (selected) folder.color.copy(alpha = 0.12f) else MaterialTheme.colorScheme.surface,
+        border = BorderStroke(if (selected) 1.5.dp else 1.dp, if (selected) folder.color else MaterialTheme.colorScheme.outlineVariant),
+        modifier = Modifier
+            .width(112.dp)
+            .clip(RoundedCornerShape(18.dp))
+            .clickable(onClick = onClick)
+    ) {
+        Column(Modifier.padding(12.dp)) {
+            FolderIconTile(folder, size = 36.dp, solid = selected)
+            Spacer(Modifier.height(8.dp))
+            Text(
+                folder.title,
+                style = MaterialTheme.typography.labelMedium,
+                fontWeight = FontWeight.SemiBold,
+                maxLines = 2,
+                minLines = 2,
+                overflow = TextOverflow.Ellipsis
+            )
+        }
+    }
+}
+
+@Composable
+private fun ScanCard(onClick: () -> Unit) {
+    Box(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(22.dp))
+            .background(HeroGradient)
+            .clickable(onClick = onClick)
+            .padding(18.dp)
+            .testTag("scan_document_button")
+    ) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Box(
+                Modifier
+                    .size(52.dp)
+                    .clip(RoundedCornerShape(16.dp))
+                    .background(Color.White.copy(alpha = 0.18f)),
+                contentAlignment = Alignment.Center
+            ) {
+                Icon(Icons.Default.DocumentScanner, contentDescription = null, tint = Color.White, modifier = Modifier.size(28.dp))
+            }
+            Spacer(Modifier.width(14.dp))
+            Column {
+                Text("Scan with camera", style = MaterialTheme.typography.titleMedium, color = Color.White)
                 Text(
-                    text = if (autoSyncToDrive) "Save & Sync to Drive" else "Save Document",
-                    style = MaterialTheme.typography.titleSmall,
-                    fontWeight = FontWeight.Bold
+                    "Scan all pages in one go. Edges are cropped automatically; adjust corners and pick a filter before saving as PDF.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = Color.White.copy(alpha = 0.85f)
                 )
             }
         }
@@ -548,70 +595,64 @@ fun AddDocumentSheet(
 }
 
 @Composable
-private fun CategorySelectOption(
-    title: String,
-    subtitle: String,
-    icon: androidx.compose.ui.graphics.vector.ImageVector,
-    color: androidx.compose.ui.graphics.Color,
-    isSelected: Boolean,
-    onClick: () -> Unit,
-    modifier: Modifier = Modifier
+private fun AttachedFile(
+    name: String,
+    detail: String,
+    isPdf: Boolean,
+    canRescan: Boolean,
+    onRescan: () -> Unit,
+    onRemove: () -> Unit
 ) {
     Surface(
-        modifier = modifier
-            .clip(RoundedCornerShape(12.dp))
-            .clickable(onClick = onClick),
-        shape = RoundedCornerShape(12.dp),
-        color = if (isSelected) color.copy(alpha = 0.15f) else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f),
-        border = if (isSelected) {
-            androidx.compose.foundation.BorderStroke(1.5.dp, color)
-        } else {
-            androidx.compose.foundation.BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
-        }
+        shape = RoundedCornerShape(18.dp),
+        color = MaterialTheme.colorScheme.surface,
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+        modifier = Modifier.fillMaxWidth()
     ) {
-        Column(
-            modifier = Modifier.padding(10.dp)
-        ) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
+        Row(Modifier.padding(12.dp), verticalAlignment = Alignment.CenterVertically) {
+            Box(
+                Modifier
+                    .size(44.dp)
+                    .clip(RoundedCornerShape(14.dp))
+                    .background(MaterialTheme.colorScheme.primaryContainer),
+                contentAlignment = Alignment.Center
+            ) {
                 Icon(
-                    imageVector = icon,
+                    if (isPdf) Icons.Default.PictureAsPdf else Icons.Default.Image,
                     contentDescription = null,
-                    tint = if (isSelected) color else MaterialTheme.colorScheme.onSurfaceVariant,
-                    modifier = Modifier.size(16.dp)
-                )
-                Spacer(modifier = Modifier.width(6.dp))
-                Text(
-                    text = title,
-                    style = MaterialTheme.typography.labelMedium,
-                    fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
-                    color = if (isSelected) color else MaterialTheme.colorScheme.onSurface
+                    tint = MaterialTheme.colorScheme.primary
                 )
             }
-            Spacer(modifier = Modifier.height(2.dp))
-            Text(
-                text = subtitle,
-                style = MaterialTheme.typography.labelSmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                fontSize = 10.sp
-            )
+            Spacer(Modifier.width(12.dp))
+            Column(Modifier.weight(1f)) {
+                Text(name, style = MaterialTheme.typography.labelLarge, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                Text(detail, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
+            if (canRescan) {
+                TextButton(onClick = onRescan) { Text("Rescan") }
+            }
+            IconButton(onClick = onRemove) { Icon(Icons.Default.Close, contentDescription = "Remove file") }
         }
     }
 }
 
-private fun queryFileName(context: android.content.Context, uri: Uri): String? {
+private tailrec fun Context.findActivity(): Activity? = when (this) {
+    is Activity -> this
+    is ContextWrapper -> baseContext.findActivity()
+    else -> null
+}
+
+private fun queryFileName(context: Context, uri: Uri): String? {
     var name: String? = null
     try {
-        val cursor = context.contentResolver.query(uri, null, null, null, null)
-        cursor?.use {
+        context.contentResolver.query(uri, null, null, null, null)?.use {
             if (it.moveToFirst()) {
                 val index = it.getColumnIndex(OpenableColumns.DISPLAY_NAME)
-                if (index != -1) {
-                    name = it.getString(index)
-                }
+                if (index != -1) name = it.getString(index)
             }
         }
     } catch (e: Exception) {
-        // Fallback
+        // Fall back to the last path segment.
     }
     return name ?: uri.lastPathSegment
 }

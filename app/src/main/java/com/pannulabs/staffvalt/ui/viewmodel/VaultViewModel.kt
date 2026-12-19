@@ -12,6 +12,7 @@ import androidx.work.WorkManager
 import com.pannulabs.staffvalt.container
 import com.pannulabs.staffvalt.data.drive.ConnectStep
 import com.pannulabs.staffvalt.data.drive.GoogleAccountState
+import com.pannulabs.staffvalt.data.model.DocFolder
 import com.pannulabs.staffvalt.data.model.DocumentCategory
 import com.pannulabs.staffvalt.data.model.DocumentEntity
 import com.pannulabs.staffvalt.data.model.ExpiryRules
@@ -38,6 +39,14 @@ data class VaultStats(
     val expiringSoon: Int = 0
 )
 
+data class AddPreset(
+    val category: DocumentCategory = DocumentCategory.SERVICE,
+    val folder: DocFolder? = null,
+    val docType: String? = null,
+    /** Open the camera scanner straight away. */
+    val startScan: Boolean = false
+)
+
 class VaultViewModel(application: Application) : AndroidViewModel(application) {
     private val container = application.container
     private val repository = container.repository
@@ -50,10 +59,6 @@ class VaultViewModel(application: Application) : AndroidViewModel(application) {
         container.ready.await()
         repository.allDocuments.collect { emit(it) }
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
-
-    val selectedCategory = MutableStateFlow<String?>("ALL") // "ALL", "PERSONAL", "SERVICE"
-    val selectedSubtype = MutableStateFlow<String?>(null)
-    val searchQuery = MutableStateFlow("")
 
     /** True while any Drive backup is running in the background. */
     val isSyncingAll: StateFlow<Boolean> = WorkManager.getInstance(application)
@@ -76,30 +81,15 @@ class VaultViewModel(application: Application) : AndroidViewModel(application) {
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), null)
 
     val showAddDialog = MutableStateFlow(false)
-    val showAccountDialog = MutableStateFlow(false)
 
-    val filteredDocuments: StateFlow<List<DocumentEntity>> = combine(
-        allDocuments,
-        selectedCategory,
-        selectedSubtype,
-        searchQuery
-    ) { docs, category, subtype, query ->
-        docs.filter { doc ->
-            val matchesCategory = when (category) {
-                "PERSONAL" -> doc.category == DocumentCategory.PERSONAL.name
-                "SERVICE" -> doc.category == DocumentCategory.SERVICE.name
-                else -> true
-            }
-            val matchesSubtype = subtype == null || doc.docType.equals(subtype, ignoreCase = true)
-            val matchesQuery = query.isBlank() ||
-                doc.title.contains(query, ignoreCase = true) ||
-                doc.docType.contains(query, ignoreCase = true) ||
-                (doc.documentNumber?.contains(query, ignoreCase = true) == true) ||
-                (doc.issuingAuthority?.contains(query, ignoreCase = true) == true) ||
-                (doc.notes?.contains(query, ignoreCase = true) == true)
-            matchesCategory && matchesSubtype && matchesQuery
-        }
-    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+    /** What the add form opens with: a category, and optionally a folder and type. */
+    val addPreset = MutableStateFlow(AddPreset())
+
+    fun openAdd(preset: AddPreset = AddPreset()) {
+        addPreset.value = preset
+        showAddDialog.value = true
+    }
+    val showAccountDialog = MutableStateFlow(false)
 
     val vaultStats: StateFlow<VaultStats> = allDocuments.map { docs ->
         VaultStats(
@@ -144,6 +134,7 @@ class VaultViewModel(application: Application) : AndroidViewModel(application) {
                     autoSync = autoSync
                 )
                 if (shouldSync) scheduler.syncDocument(newId)
+                discardScan(fileUri)
                 showAddDialog.value = false
                 _eventFlow.emit(if (shouldSync) "Document saved. Backing up to Google Drive." else "Document saved securely.")
             } catch (e: Exception) {
@@ -250,6 +241,21 @@ class VaultViewModel(application: Application) : AndroidViewModel(application) {
         authManager.setAutoSync(enabled)
         viewModelScope.launch {
             _eventFlow.emit("Auto-backup to Google Drive " + if (enabled) "on" else "off")
+        }
+    }
+
+    /**
+     * Deletes a camera scan's temporary PDF. The scanner writes it unencrypted into this app's
+     * cache, so it is removed once it has been encrypted into the vault or the user discards it.
+     * Files the user picked from elsewhere are never touched.
+     */
+    fun discardScan(uri: Uri?) {
+        if (uri == null || uri.scheme != "file") return
+        val path = uri.path ?: return
+        val cache = getApplication<Application>().cacheDir.canonicalPath
+        val file = File(path)
+        viewModelScope.launch(kotlinx.coroutines.Dispatchers.IO) {
+            if (file.canonicalPath.startsWith(cache + File.separator)) file.delete()
         }
     }
 

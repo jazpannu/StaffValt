@@ -46,9 +46,11 @@ fragmentKtx = "1.8.5"
 workRuntime = "2.10.0"
 sqlcipher = "4.22.0"
 desugarJdkLibs = "2.1.5"
+mlkitDocumentScanner = "16.0.0"
 
 
 [libraries]
+mlkit-document-scanner = { group = "com.google.android.gms", name = "play-services-mlkit-document-scanner", version.ref = "mlkitDocumentScanner" }
 androidx-core-ktx = { group = "androidx.core", name = "core-ktx", version.ref = "coreKtx" }
 junit = { group = "junit", name = "junit", version.ref = "junit" }
 androidx-junit = { group = "androidx.test.ext", name = "junit", version.ref = "junitVersion" }
