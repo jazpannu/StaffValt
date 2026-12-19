@@ -60,6 +60,8 @@ class VaultViewModel(application: Application) : AndroidViewModel(application) {
         repository.allDocuments.collect { emit(it) }
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
 
+    val searchQuery = MutableStateFlow("")
+
     /** True while any Drive backup is running in the background. */
     val isSyncingAll: StateFlow<Boolean> = WorkManager.getInstance(application)
         .getWorkInfosByTagFlow(SyncScheduler.TAG)
