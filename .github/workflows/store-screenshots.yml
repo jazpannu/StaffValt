@@ -52,6 +52,19 @@ jobs:
           emulator-options: -no-window -gpu swiftshader_indirect -no-snapshot -noaudio -no-boot-anim
           script: |
             adb shell settings put system time_12_24 12
+            # A slow emulator's launcher can show an "isn't responding" dialog over the app.
+            adb shell settings put global hide_error_dialogs 1 || true
+            adb shell pm disable-user --user 0 com.google.android.apps.nexuslauncher || true
+            sleep 30
+            adb shell am broadcast -a android.intent.action.CLOSE_SYSTEM_DIALOGS || true
+            # Clean status bar: fixed time, full battery and signal, no notifications.
+            adb shell settings put global sysui_demo_allowed 1
+            adb shell am broadcast -a com.android.systemui.demo -e command enter
+            adb shell am broadcast -a com.android.systemui.demo -e command clock -e hhmm 0941
+            adb shell am broadcast -a com.android.systemui.demo -e command battery -e level 100 -e plugged false
+            adb shell am broadcast -a com.android.systemui.demo -e command network -e wifi show -e level 4 -e fully true
+            adb shell am broadcast -a com.android.systemui.demo -e command network -e mobile show -e datatype none -e level 4
+            adb shell am broadcast -a com.android.systemui.demo -e command notifications -e visible false
             adb shell cmd uimode night no
             adb install -r -g app/build/outputs/apk/debug/app-debug.apk
             adb install -r -g app/build/outputs/apk/androidTest/debug/app-debug-androidTest.apk
