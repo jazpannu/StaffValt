@@ -47,10 +47,14 @@ jobs:
           api-level: 34
           target: google_apis
           arch: x86_64
-          profile: pixel_6
+          profile: pixel_fold
           disable-animations: true
           emulator-options: -no-window -gpu swiftshader_indirect -no-snapshot -noaudio -no-boot-anim
           script: |
+            adb emu unfold || true
+            sleep 5
+            adb shell wm size
+            adb shell wm density
             adb shell settings put system time_12_24 12
             # A slow emulator's launcher can show an "isn't responding" dialog over the app.
             adb shell settings put global hide_error_dialogs 1 || true
@@ -69,9 +73,9 @@ jobs:
             adb install -r -g app/build/outputs/apk/debug/app-debug.apk
             adb install -r -g app/build/outputs/apk/androidTest/debug/app-debug-androidTest.apk
             adb shell am instrument -w -e class com.pannulabs.staffvalt.screenshots.StoreScreenshots com.pannulabs.staffvalt.test/androidx.test.runner.AndroidJUnitRunner | tee instrument.log
-            mkdir -p play-store/raw
-            adb pull /sdcard/Android/data/com.pannulabs.staffvalt/files/screens/. play-store/raw/
-            ls -la play-store/raw
+            mkdir -p play-store/raw-fold
+            adb pull /sdcard/Android/data/com.pannulabs.staffvalt/files/screens/. play-store/raw-fold/
+            ls -la play-store/raw-fold
 
       - name: Remove keystore
         if: always()
@@ -81,6 +85,6 @@ jobs:
         run: |
           git config user.name "github-actions[bot]"
           git config user.email "41898333+github-actions[bot]@users.noreply.github.com"
-          git add -f play-store/raw instrument.log || true
-          git commit -m "Add raw Play Store screenshots [skip ci]" || echo "Nothing to commit"
+          git add -f play-store/raw-fold instrument.log || true
+          git commit -m "Add raw foldable Play Store screenshots [skip ci]" || echo "Nothing to commit"
           git push
