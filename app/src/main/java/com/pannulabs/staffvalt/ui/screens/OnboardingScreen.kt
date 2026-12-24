@@ -67,6 +67,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.scale
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.testTag
@@ -139,7 +140,7 @@ fun OnboardingContent(
 
     BoxWithConstraints(modifier.fillMaxSize().background(MaterialTheme.colorScheme.background)) {
         val sideBySide = maxWidth > maxHeight
-        val heroHeight = maxHeight * 0.34f
+        val heroHeight = maxHeight * 0.28f
         AnimatedContent(
             targetState = step,
             transitionSpec = {
@@ -190,11 +191,12 @@ private fun Hero(step: Int, connected: Boolean, onBack: () -> Unit, modifier: Mo
                 Image(
                     painterResource(R.drawable.ic_launcher_foreground),
                     contentDescription = null,
-                    modifier = Modifier.fillMaxHeight().widthIn(max = 280.dp)
+                    // The launcher icon keeps a wide empty margin, so it is drawn larger than its box.
+                    modifier = Modifier.size(144.dp).scale(1.7f)
                 )
             } else {
                 Box(
-                    Modifier.size(112.dp).clip(RoundedCornerShape(32.dp)).background(Color.White.copy(alpha = 0.16f)),
+                    Modifier.size(104.dp).clip(RoundedCornerShape(32.dp)).background(Color.White.copy(alpha = 0.16f)),
                     contentAlignment = Alignment.Center
                 ) {
                     Icon(
@@ -224,12 +226,12 @@ private fun WelcomeStep(onNext: () -> Unit, modifier: Modifier = Modifier) {
     StepLayout(
         step = 0,
         title = "Your whole service record, in one safe place",
-        text = "Welcome to StaffVault. Keep every order, letter and personal document on your phone, ready when you need it.",
+        text = "Welcome to StaffVault. Keep every order, letter and personal document on your phone.",
         modifier = modifier,
         content = {
-            Feature(Icons.Filled.DocumentScanner, "Scan with your camera", "Pages are cropped and saved as a PDF.")
-            Feature(Icons.Filled.FolderCopy, "Sorted into folders", "Appointments, transfers, promotions, increments and more.")
-            Feature(Icons.Filled.Fingerprint, "Locked and encrypted", "Opens with your fingerprint, face or screen lock.")
+            Feature(Icons.Filled.DocumentScanner, "Scan with your camera", "Cropped and saved as a PDF.")
+            Feature(Icons.Filled.FolderCopy, "Sorted into folders", "Joining, transfers, promotions and more.")
+            Feature(Icons.Filled.Fingerprint, "Locked and encrypted", "Opens with your phone's screen lock.")
         },
         actions = {
             Button(
@@ -258,8 +260,8 @@ private fun ConnectStep(
         modifier = modifier,
         content = {
             if (account.isConnected) ConnectedAccount(account.email.orEmpty())
-            Feature(Icons.Filled.FolderShared, "Stays in your own Drive", "Saved in a folder called StaffVault Documents.")
-            Feature(Icons.Filled.VerifiedUser, "Sees only its own files", "StaffVault can't open anything else in your Drive.")
+            Feature(Icons.Filled.FolderShared, "Stays in your own Drive", "In a folder named StaffVault Documents.")
+            Feature(Icons.Filled.VerifiedUser, "Sees only its own files", "The rest of your Drive stays private.")
         },
         actions = {
             if (error != null && !account.isConnected) ErrorMessage(error)
@@ -408,7 +410,7 @@ private fun ConnectedAccount(email: String) {
 @Composable
 private fun ErrorMessage(message: String) {
     Row(
-        Modifier.fillMaxWidth().semantics(mergeDescendants = true) { liveRegion = LiveRegionMode.Polite },
+        Modifier.fillMaxWidth().testTag("onboarding_error").semantics(mergeDescendants = true) { liveRegion = LiveRegionMode.Polite },
         verticalAlignment = Alignment.CenterVertically
     ) {
         Icon(Icons.Filled.ErrorOutline, contentDescription = null, tint = MaterialTheme.colorScheme.error)
@@ -418,8 +420,7 @@ private fun ErrorMessage(message: String) {
             style = MaterialTheme.typography.bodyMedium,
             color = MaterialTheme.colorScheme.error,
             maxLines = 4,
-            overflow = TextOverflow.Ellipsis,
-            modifier = Modifier.testTag("onboarding_error")
+            overflow = TextOverflow.Ellipsis
         )
     }
 }
