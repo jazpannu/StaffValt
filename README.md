@@ -6,6 +6,8 @@ one locked vault on the phone, with an optional backup to the user's own Google 
 
 ## Features
 
+- **Welcome screens:** a fresh install opens with a two-step introduction: what the app does, then
+  connecting Google Drive (which can be skipped). People updating the app don't see it.
 - Add a document with its type, number, issuing authority, issue and expiry dates, notes, and a
   photo or file (PDF, image, Word).
 - Search and filter by category and document type.
@@ -28,7 +30,8 @@ app/src/main/java/com/pannulabs/staffvalt/
   security/                KeyVault (Keystore), StreamingAead (file encryption),
                            EncryptedFileStore, AppLock, FileNames
   data/model/              DocumentEntity (Room), categories and types, ExpiryRules
-  data/local/              AppDatabase (SQLCipher), DocumentDao, LegacyDataMigrator
+  data/local/              AppDatabase (SQLCipher), DocumentDao, LegacyDataMigrator,
+                           Onboarding (whether the welcome screens are still due)
   data/drive/              GoogleAuthManager (AuthorizationClient), GoogleDriveService (REST)
   data/repository/         DocumentRepository: saving, syncing, sharing, deleting
   sync/                    DriveSyncWorker, SyncScheduler, ExpiryReminderWorker
