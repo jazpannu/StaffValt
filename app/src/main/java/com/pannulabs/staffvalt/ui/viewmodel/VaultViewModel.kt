@@ -17,6 +17,7 @@ import com.pannulabs.staffvalt.data.model.DocumentCategory
 import com.pannulabs.staffvalt.data.model.DocumentEntity
 import com.pannulabs.staffvalt.data.model.ExpiryRules
 import com.pannulabs.staffvalt.data.model.SyncStatus
+import com.pannulabs.staffvalt.data.repository.RestoreState
 import com.pannulabs.staffvalt.sync.SyncScheduler
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -24,6 +25,7 @@ import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
@@ -68,6 +70,15 @@ class VaultViewModel(application: Application) : AndroidViewModel(application) {
         .map { infos -> infos.any { it.state == WorkInfo.State.RUNNING } }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), false)
 
+    /** Progress of bringing earlier backups back from Drive. */
+    val restoreState: StateFlow<RestoreState> = flow {
+        container.ready.await()
+        repository.restoreState.collect { emit(it) }
+    }.stateIn(viewModelScope, SharingStarted.Eagerly, RestoreState.Idle)
+
+    /** The user pressed Restore, so say so even when there was nothing to bring back. */
+    private var restoreRequested = false
+
     private val _eventFlow = MutableSharedFlow<String>()
     val eventFlow = _eventFlow.asSharedFlow()
 
@@ -92,6 +103,45 @@ class VaultViewModel(application: Application) : AndroidViewModel(application) {
         showAddDialog.value = true
     }
     val showAccountDialog = MutableStateFlow(false)
+
+    init {
+        viewModelScope.launch {
+            restoreState.collect { state ->
+                val message = when (state) {
+                    is RestoreState.Finished -> restoreMessage(state)
+                    is RestoreState.Failed -> state.message
+                    else -> return@collect
+                }
+                restoreRequested = false
+                repository.clearRestoreOutcome()
+                message?.let { _eventFlow.emit(it) }
+            }
+        }
+        viewModelScope.launch {
+            // Phones connected before restoring existed: fill an empty vault without being asked.
+            container.ready.await()
+            if (accountState.value.isConnected && !authManager.isRestoreDone && repository.allDocuments.first().isEmpty()) {
+                scheduler.restore()
+            }
+        }
+    }
+
+    private fun restoreMessage(result: RestoreState.Finished): String? = when {
+        result.failed > 0 ->
+            "Restored ${result.restored} document(s). ${result.failed} could not be downloaded; try again from Google Drive settings."
+        result.restored > 0 -> "Restored ${result.restored} document(s) from Google Drive."
+        restoreRequested -> "No other StaffVault documents were found in this Google Drive."
+        else -> null
+    }
+
+    fun restoreFromDrive() {
+        if (!accountState.value.isConnected) {
+            showAccountDialog.value = true
+            return
+        }
+        restoreRequested = true
+        scheduler.restore()
+    }
 
     val vaultStats: StateFlow<VaultStats> = allDocuments.map { docs ->
         VaultStats(
@@ -221,7 +271,8 @@ class VaultViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     private suspend fun onConnected(state: GoogleAccountState) {
-        _eventFlow.emit("Connected Google Drive: ${state.email}")
+        // Queued before the message, which waits until the screen has shown it.
+        if (!authManager.isRestoreDone) scheduler.restore()
         if (state.autoSyncEnabled) {
             val ids = repository.unsyncedIds()
             if (ids.isNotEmpty()) {
@@ -229,13 +280,14 @@ class VaultViewModel(application: Application) : AndroidViewModel(application) {
                 scheduler.syncAll()
             }
         }
+        _eventFlow.emit("Connected Google Drive: ${state.email}")
     }
 
     fun disconnectGoogleAccount() {
         viewModelScope.launch {
             scheduler.cancelAll()
             authManager.disconnectAccount()
-            _eventFlow.emit("Google account disconnected.")
+            _eventFlow.emit("Google account disconnected. Your backups stay in your Drive.")
         }
     }
 

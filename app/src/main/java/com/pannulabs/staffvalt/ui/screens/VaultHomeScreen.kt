@@ -44,6 +44,7 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.pannulabs.staffvalt.data.model.DocFolder
 import com.pannulabs.staffvalt.data.model.DocumentCategory
+import com.pannulabs.staffvalt.data.repository.RestoreState
 import com.pannulabs.staffvalt.ui.components.AddDocumentSheet
 import com.pannulabs.staffvalt.ui.components.DocumentDetailSheet
 import com.pannulabs.staffvalt.ui.components.GoogleDriveSettingsDialog
@@ -81,6 +82,7 @@ fun VaultHomeScreen(
     val documents by viewModel.allDocuments.collectAsStateWithLifecycle()
     val stats by viewModel.vaultStats.collectAsStateWithLifecycle()
     val isSyncingAll by viewModel.isSyncingAll.collectAsStateWithLifecycle()
+    val restoreState by viewModel.restoreState.collectAsStateWithLifecycle()
     val searchQuery by viewModel.searchQuery.collectAsStateWithLifecycle()
     val selectedDocument by viewModel.selectedDocument.collectAsStateWithLifecycle()
     val showAddDialog by viewModel.showAddDialog.collectAsStateWithLifecycle()
@@ -183,6 +185,7 @@ fun VaultHomeScreen(
                         stats = stats,
                         accountState = accountState,
                         isSyncing = isSyncingAll,
+                        restoreState = restoreState,
                         searchQuery = searchQuery,
                         onSearch = { viewModel.searchQuery.value = it },
                         showNoScreenLockWarning = showNoScreenLockWarning,
@@ -236,7 +239,9 @@ fun VaultHomeScreen(
             onConnectGoogle = { viewModel.connectGoogle() },
             onDisconnect = { viewModel.disconnectGoogleAccount() },
             onToggleAutoSync = { viewModel.setAutoSync(it) },
-            onSyncAll = { viewModel.syncAllPending() }
+            onSyncAll = { viewModel.syncAllPending() },
+            onRestore = { viewModel.restoreFromDrive() },
+            isRestoring = restoreState is RestoreState.Running
         )
     }
 }

@@ -4,7 +4,6 @@ import android.content.Context
 import android.content.Intent
 import android.content.IntentSender
 import android.content.SharedPreferences
-import android.util.Log
 import com.google.android.gms.auth.api.identity.AuthorizationRequest
 import com.google.android.gms.auth.api.identity.AuthorizationResult
 import com.google.android.gms.auth.api.identity.Identity
@@ -47,7 +46,6 @@ class GoogleAuthManager(
     private val context: Context,
     private val driveService: GoogleDriveService
 ) {
-    private val tag = "GoogleAuthManager"
     private val prefs: SharedPreferences =
         context.getSharedPreferences("staffvault_google_prefs", Context.MODE_PRIVATE)
     private val authClient = Identity.getAuthorizationClient(context)
@@ -55,9 +53,10 @@ class GoogleAuthManager(
     private val _accountState = MutableStateFlow(loadInitialState())
     val accountState: StateFlow<GoogleAccountState> = _accountState.asStateFlow()
 
-    private fun authorizationRequest(): AuthorizationRequest =
+    private fun authorizationRequest(chooseAccount: Boolean = false): AuthorizationRequest =
         AuthorizationRequest.builder()
             .setRequestedScopes(listOf(Scope(DRIVE_FILE_SCOPE)))
+            .apply { if (chooseAccount) setPrompt(AuthorizationRequest.Prompt.SELECT_ACCOUNT) }
             .build()
 
     private fun loadInitialState(): GoogleAccountState {
@@ -87,7 +86,9 @@ class GoogleAuthManager(
 
     /** Starts connecting. Returns the consent screen to show, or the connected account. */
     suspend fun beginConnect(): ConnectStep = withContext(Dispatchers.IO) {
-        val result = Tasks.await(authClient.authorize(authorizationRequest()), 30, TimeUnit.SECONDS)
+        // After a disconnect Google still remembers the last account, so let the user pick again.
+        val request = authorizationRequest(chooseAccount = prefs.getBoolean(KEY_CHOOSE_ACCOUNT, false))
+        val result = Tasks.await(authClient.authorize(request), 30, TimeUnit.SECONDS)
         val pending = result.pendingIntent
         if (result.hasResolution() && pending != null) {
             ConnectStep.ShowConsent(pending.intentSender)
@@ -108,6 +109,7 @@ class GoogleAuthManager(
         prefs.edit()
             .putBoolean("is_connected", true)
             .putBoolean("needs_reauth", false)
+            .remove(KEY_CHOOSE_ACCOUNT)
             .putString("user_email", profile.email)
             .putString("user_name", profile.displayName)
             .putString("user_photo", profile.photoUrl)
@@ -145,12 +147,12 @@ class GoogleAuthManager(
         _accountState.value = _accountState.value.copy(needsReauth = value)
     }
 
+    /**
+     * Forgets the account on this device. Access is deliberately not revoked at Google: with the
+     * drive.file scope, revoking permanently hides every file backed up so far from the app, so
+     * connecting again could never restore them.
+     */
     suspend fun disconnectAccount() = withContext(Dispatchers.IO) {
-        try {
-            getAccessToken()?.let { driveService.revokeToken(it) }
-        } catch (e: Exception) {
-            Log.w(tag, "Could not revoke Google token: ${e.message}")
-        }
         prefs.edit()
             .putBoolean("is_connected", false)
             .putBoolean("needs_reauth", false)
@@ -160,6 +162,8 @@ class GoogleAuthManager(
             .remove("drive_folder_id")
             .remove("drive_folder_link")
             .remove("manifest_file_id")
+            .remove(KEY_RESTORED_ACCOUNT)
+            .putBoolean(KEY_CHOOSE_ACCOUNT, true)
             .apply()
         _accountState.value = GoogleAccountState(autoSyncEnabled = _accountState.value.autoSyncEnabled)
     }
@@ -183,7 +187,17 @@ class GoogleAuthManager(
             prefs.edit().putString("manifest_file_id", value).apply()
         }
 
+    /** True once everything on the connected account's Drive has been brought to this device. */
+    val isRestoreDone: Boolean
+        get() = _accountState.value.email.let { it != null && it == prefs.getString(KEY_RESTORED_ACCOUNT, null) }
+
+    fun markRestoreDone(email: String) {
+        prefs.edit().putString(KEY_RESTORED_ACCOUNT, email).apply()
+    }
+
     companion object {
+        private const val KEY_RESTORED_ACCOUNT = "restored_account"
+        private const val KEY_CHOOSE_ACCOUNT = "choose_account"
         const val DRIVE_FILE_SCOPE = "https://www.googleapis.com/auth/drive.file"
     }
 }

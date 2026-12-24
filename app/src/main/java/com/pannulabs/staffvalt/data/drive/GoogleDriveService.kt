@@ -3,7 +3,6 @@ package com.pannulabs.staffvalt.data.drive
 import android.util.Log
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
-import okhttp3.FormBody
 import okhttp3.HttpUrl.Companion.toHttpUrl
 import okhttp3.MediaType
 import okhttp3.MediaType.Companion.toMediaType
@@ -17,6 +16,7 @@ import org.json.JSONArray
 import org.json.JSONObject
 import java.io.IOException
 import java.io.InputStream
+import java.time.Instant
 import java.util.concurrent.TimeUnit
 
 data class DriveFolderInfo(val id: String, val name: String, val webViewLink: String)
@@ -25,9 +25,23 @@ data class DriveUploadResult(val fileId: String, val name: String, val webViewLi
 
 data class DriveProfile(val email: String, val displayName: String?, val photoUrl: String?)
 
+/** A file this app put on Google Drive. Times are in epoch milliseconds. */
+data class DriveFile(
+    val id: String,
+    val name: String,
+    val mimeType: String,
+    val description: String? = null,
+    val webViewLink: String? = null,
+    val parentId: String? = null,
+    val createdAt: Long? = null,
+    val modifiedAt: Long? = null
+)
+
 /** An HTTP error from the Drive API. [isRetryable] is true for rate limits and server errors. */
 class DriveHttpException(val code: Int, message: String) : IOException(message) {
-    val isRetryable: Boolean get() = code == 408 || code == 429 || code >= 500
+    val isRetryable: Boolean get() = code == 408 || code == 429 || code >= 500 ||
+        // Drive also reports rate limits as 403.
+        (code == 403 && message.orEmpty().contains(Regex("rate ?limit", RegexOption.IGNORE_CASE)))
     val isAuthError: Boolean get() = code == 401
     val isNotFound: Boolean get() = code == 404
 }
@@ -40,7 +54,7 @@ class UploadSource(
 )
 
 /** Calls the Google Drive REST API v3 directly with OkHttp. */
-class GoogleDriveService {
+class GoogleDriveService(private val api: String = API) {
     private val tag = "GoogleDriveService"
     private val client = OkHttpClient.Builder()
         .connectTimeout(30, TimeUnit.SECONDS)
@@ -51,7 +65,7 @@ class GoogleDriveService {
     private val jsonType = "application/json; charset=UTF-8".toMediaType()
 
     suspend fun fetchProfile(accessToken: String): DriveProfile = withContext(Dispatchers.IO) {
-        val url = "$API/about".toHttpUrl().newBuilder()
+        val url = "$api/about".toHttpUrl().newBuilder()
             .addQueryParameter("fields", "user(displayName,emailAddress,photoLink)")
             .build()
         val json = execute(Request.Builder().url(url).bearer(accessToken).get().build())
@@ -63,14 +77,6 @@ class GoogleDriveService {
         )
     }
 
-    fun revokeToken(accessToken: String) {
-        val request = Request.Builder()
-            .url("https://oauth2.googleapis.com/revoke")
-            .post(FormBody.Builder().add("token", accessToken).build())
-            .build()
-        client.newCall(request).execute().close()
-    }
-
     /**
      * Returns the "StaffVault Documents" folder: the one saved earlier if it still exists,
      * otherwise one this app created before, otherwise a new one.
@@ -79,7 +85,7 @@ class GoogleDriveService {
         withContext(Dispatchers.IO) {
             if (!knownFolderId.isNullOrBlank()) {
                 try {
-                    val url = "$API/files/$knownFolderId".toHttpUrl().newBuilder()
+                    val url = "$api/files/$knownFolderId".toHttpUrl().newBuilder()
                         .addQueryParameter("fields", "id,name,webViewLink,trashed")
                         .build()
                     val json = execute(Request.Builder().url(url).bearer(accessToken).get().build())
@@ -90,7 +96,7 @@ class GoogleDriveService {
             }
 
             val query = "name = '$FOLDER_NAME' and mimeType = '$FOLDER_MIME' and trashed = false"
-            val searchUrl = "$API/files".toHttpUrl().newBuilder()
+            val searchUrl = "$api/files".toHttpUrl().newBuilder()
                 .addQueryParameter("q", query)
                 .addQueryParameter("spaces", "drive")
                 .addQueryParameter("fields", "files(id,name,webViewLink)")
@@ -105,7 +111,7 @@ class GoogleDriveService {
                 .put("name", FOLDER_NAME)
                 .put("mimeType", FOLDER_MIME)
                 .put("description", "StaffVault backups of personal and service documents.")
-            val createUrl = "$API/files".toHttpUrl().newBuilder()
+            val createUrl = "$api/files".toHttpUrl().newBuilder()
                 .addQueryParameter("fields", "id,name,webViewLink")
                 .build()
             val created = execute(
@@ -185,8 +191,49 @@ class GoogleDriveService {
         )
     }
 
+    /**
+     * Lists every file this app put on the user's Drive, except folders and the trash. The
+     * drive.file scope hides everything else, so nothing needs filtering by folder and files the
+     * user moved are still found.
+     */
+    suspend fun listFiles(accessToken: String): List<DriveFile> = withContext(Dispatchers.IO) {
+        val files = mutableListOf<DriveFile>()
+        var pageToken: String? = null
+        do {
+            val url = "$api/files".toHttpUrl().newBuilder()
+                .addQueryParameter("q", "mimeType != '$FOLDER_MIME' and trashed = false")
+                .addQueryParameter("spaces", "drive")
+                .addQueryParameter("pageSize", "1000")
+                .addQueryParameter(
+                    "fields",
+                    "nextPageToken,files(id,name,mimeType,description,webViewLink,parents,createdTime,modifiedTime)"
+                )
+                .apply { pageToken?.let { addQueryParameter("pageToken", it) } }
+                .build()
+            val json = execute(Request.Builder().url(url).bearer(accessToken).get().build())
+            json.optJSONArray("files")?.let { page ->
+                for (i in 0 until page.length()) files += page.getJSONObject(i).toDriveFile()
+            }
+            pageToken = json.optString("nextPageToken").ifBlank { null }
+        } while (pageToken != null)
+        files
+    }
+
+    /** Downloads a file's content, passing it to [read] as a stream. */
+    suspend fun <T> download(accessToken: String, fileId: String, read: (InputStream) -> T): T =
+        withContext(Dispatchers.IO) {
+            val url = "$api/files/$fileId".toHttpUrl().newBuilder().addQueryParameter("alt", "media").build()
+            client.newCall(Request.Builder().url(url).bearer(accessToken).get().build()).execute().use { response ->
+                if (!response.isSuccessful) {
+                    throw DriveHttpException(response.code, "Drive download failed: HTTP ${response.code} ${response.body?.string().orEmpty().take(300)}")
+                }
+                val body = response.body ?: throw IOException("Drive returned no content")
+                read(body.byteStream())
+            }
+        }
+
     suspend fun deleteDriveFile(accessToken: String, fileId: String): Boolean = withContext(Dispatchers.IO) {
-        val request = Request.Builder().url("$API/files/$fileId").bearer(accessToken).delete().build()
+        val request = Request.Builder().url("$api/files/$fileId").bearer(accessToken).delete().build()
         try {
             client.newCall(request).execute().use { it.isSuccessful || it.code == 404 }
         } catch (e: IOException) {
@@ -205,6 +252,20 @@ class GoogleDriveService {
         }
 
     private fun Request.Builder.bearer(token: String) = header("Authorization", "Bearer $token")
+
+    private fun JSONObject.toDriveFile() = DriveFile(
+        id = getString("id"),
+        name = optString("name"),
+        mimeType = optString("mimeType").ifBlank { "application/octet-stream" },
+        description = optString("description").ifBlank { null },
+        webViewLink = optString("webViewLink").ifBlank { null },
+        parentId = optJSONArray("parents")?.optString(0)?.ifBlank { null },
+        createdAt = time("createdTime"),
+        modifiedAt = time("modifiedTime")
+    )
+
+    private fun JSONObject.time(key: String): Long? =
+        optString(key).ifBlank { null }?.let { runCatching { Instant.parse(it).toEpochMilli() }.getOrNull() }
 
     private fun JSONObject.toFolder(): DriveFolderInfo {
         val id = getString("id")

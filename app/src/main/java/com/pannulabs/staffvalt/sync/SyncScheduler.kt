@@ -10,7 +10,7 @@ import androidx.work.WorkManager
 import androidx.work.workDataOf
 import java.util.concurrent.TimeUnit
 
-/** Queues Google Drive backups with WorkManager, so they finish even if the app is closed. */
+/** Queues Google Drive backups and restores with WorkManager, so they finish even if the app is closed. */
 class SyncScheduler(context: Context) {
     private val workManager = WorkManager.getInstance(context)
 
@@ -31,6 +31,16 @@ class SyncScheduler(context: Context) {
             .addTag(TAG)
             .build()
         workManager.enqueueUniqueWork("drive_sync_all", ExistingWorkPolicy.KEEP, request)
+    }
+
+    /** Brings earlier backups back from Drive. A new request replaces one waiting to retry. */
+    fun restore() {
+        val request = OneTimeWorkRequestBuilder<DriveRestoreWorker>()
+            .setConstraints(networkConstraint())
+            .setBackoffCriteria(BackoffPolicy.EXPONENTIAL, 30, TimeUnit.SECONDS)
+            .addTag(TAG)
+            .build()
+        workManager.enqueueUniqueWork("drive_restore", ExistingWorkPolicy.REPLACE, request)
     }
 
     fun cancelAll() {

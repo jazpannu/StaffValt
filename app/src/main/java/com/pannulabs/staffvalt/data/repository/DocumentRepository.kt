@@ -2,24 +2,30 @@ package com.pannulabs.staffvalt.data.repository
 
 import android.net.Uri
 import android.util.Log
+import com.pannulabs.staffvalt.data.drive.BackupCatalog
 import com.pannulabs.staffvalt.data.drive.DriveHttpException
+import com.pannulabs.staffvalt.data.drive.DriveRestorer
 import com.pannulabs.staffvalt.data.drive.GoogleAuthManager
 import com.pannulabs.staffvalt.data.drive.GoogleDriveService
+import com.pannulabs.staffvalt.data.drive.RestoreTarget
 import com.pannulabs.staffvalt.data.drive.UploadSource
 import com.pannulabs.staffvalt.data.local.DocumentDao
 import com.pannulabs.staffvalt.data.model.DocumentEntity
 import com.pannulabs.staffvalt.data.model.SyncStatus
 import com.pannulabs.staffvalt.security.EncryptedFileStore
 import com.pannulabs.staffvalt.security.FileNames
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
-import org.json.JSONArray
-import org.json.JSONObject
 import java.io.File
 import java.io.IOException
+import java.io.InputStream
 
 /** Result of one attempt to back a document up to Google Drive. */
 enum class SyncOutcome {
@@ -38,6 +44,21 @@ enum class SyncOutcome {
     FAILED
 }
 
+/** Progress of bringing earlier backups back from Google Drive. */
+sealed interface RestoreState {
+    data object Idle : RestoreState
+
+    /** [total] is 0 while Drive is still being searched. */
+    data class Running(val done: Int, val total: Int) : RestoreState
+
+    /** Stopped by a network or server problem; it carries on by itself. */
+    data object Waiting : RestoreState
+
+    data class Finished(val restored: Int, val failed: Int) : RestoreState
+
+    data class Failed(val message: String) : RestoreState
+}
+
 class DocumentRepository(
     private val documentDao: DocumentDao,
     private val driveService: GoogleDriveService,
@@ -46,6 +67,24 @@ class DocumentRepository(
 ) {
     private val tag = "DocumentRepository"
     private val manifestLock = Mutex()
+
+    /**
+     * Held while a document is uploaded and while a restore lists Drive, so a file that has just
+     * been uploaded, but not yet recorded here, is never mistaken for one to restore.
+     */
+    private val driveLock = Mutex()
+    private val restoreLock = Mutex()
+
+    private val restorer = DriveRestorer(driveService, object : RestoreTarget {
+        override suspend fun knownDriveIds() = documentDao.getAllDocumentsOnce().mapNotNull { it.driveFileId }.toSet()
+        override fun store(input: InputStream) = fileStore.importStream(input)
+        override suspend fun insert(document: DocumentEntity) {
+            documentDao.insertDocument(document)
+        }
+    })
+
+    private val _restoreState = MutableStateFlow<RestoreState>(RestoreState.Idle)
+    val restoreState: StateFlow<RestoreState> = _restoreState.asStateFlow()
 
     val allDocuments: Flow<List<DocumentEntity>> = documentDao.getAllDocuments()
 
@@ -116,7 +155,9 @@ class DocumentRepository(
      * Uploads one document to the "StaffVault Documents" folder on Google Drive, updating the
      * existing Drive file when there is one. Never reports success unless Drive confirmed it.
      */
-    suspend fun syncDocumentToDrive(documentId: Long): SyncOutcome = withContext(Dispatchers.IO) {
+    suspend fun syncDocumentToDrive(documentId: Long): SyncOutcome = driveLock.withLock { uploadDocument(documentId) }
+
+    private suspend fun uploadDocument(documentId: Long): SyncOutcome = withContext(Dispatchers.IO) {
         val doc = documentDao.getDocumentById(documentId) ?: return@withContext SyncOutcome.FAILED
         if (!authManager.accountState.value.isConnected) {
             documentDao.setStatus(documentId, SyncStatus.LOCAL_ONLY.name, "Google account not connected")
@@ -163,7 +204,7 @@ class DocumentRepository(
                 )
             } else {
                 // A record without an attachment is backed up as a small text file.
-                val bytes = recordText(doc).toByteArray(Charsets.UTF_8)
+                val bytes = BackupCatalog.recordText(doc).toByteArray(Charsets.UTF_8)
                 driveService.upload(
                     accessToken = token,
                     folderId = folder.id,
@@ -212,39 +253,78 @@ class DocumentRepository(
         }
     }
 
-    private fun recordText(doc: DocumentEntity) = buildString {
-        appendLine("StaffVault record")
-        appendLine("Title: ${doc.title}")
-        appendLine("Category: ${doc.category}")
-        appendLine("Type: ${doc.docType}")
-        doc.documentNumber?.let { appendLine("Number: $it") }
-        doc.issuingAuthority?.let { appendLine("Issued by: $it") }
-        doc.issueDate?.let { appendLine("Issue date: $it") }
-        doc.expiryDate?.let { appendLine("Expiry date: $it") }
-        doc.notes?.let { appendLine("Notes: $it") }
+    /**
+     * Brings back every document backed up to the connected account's Drive that isn't on this
+     * device. With [lastAttempt] a temporary problem is reported instead of waiting for a retry.
+     */
+    suspend fun restoreFromDrive(lastAttempt: Boolean): SyncOutcome = restoreLock.withLock {
+        withContext(Dispatchers.IO) {
+            fun retry(message: String): SyncOutcome {
+                _restoreState.value = if (lastAttempt) RestoreState.Failed(message) else RestoreState.Waiting
+                return SyncOutcome.RETRY
+            }
+            val email = authManager.accountState.value.email
+            if (!authManager.accountState.value.isConnected || email == null) {
+                _restoreState.value = RestoreState.Idle
+                return@withContext SyncOutcome.NOT_CONNECTED
+            }
+            _restoreState.value = RestoreState.Running(0, 0)
+            try {
+                val token = authManager.getAccessToken()
+                if (token == null) {
+                    _restoreState.value = RestoreState.Failed("Sign in to Google again to restore your documents.")
+                    return@withContext SyncOutcome.NEEDS_AUTH
+                }
+                val (catalogs, files) = driveLock.withLock { restorer.findMissing(token) }
+                val result = restorer.restore(token, catalogs, files) { done, total ->
+                    _restoreState.value = RestoreState.Running(done, total)
+                }
+                if (result.failed == 0) authManager.markRestoreDone(email)
+                if (result.restored > 0) updateCatalogAfterRestore(token)
+                _restoreState.value = RestoreState.Finished(result.restored, result.failed)
+                SyncOutcome.SUCCESS
+            } catch (e: CancellationException) {
+                _restoreState.value = RestoreState.Idle
+                throw e
+            } catch (e: DriveHttpException) {
+                Log.w(tag, "Drive restore stopped", e)
+                if (e.isAuthError || e.isRetryable) {
+                    retry("Google Drive is busy. Try restoring again later.")
+                } else {
+                    _restoreState.value = RestoreState.Failed("Drive refused the restore (HTTP ${e.code}).")
+                    SyncOutcome.FAILED
+                }
+            } catch (e: Exception) {
+                Log.w(tag, "Restore stopped", e)
+                retry("Could not restore from Google Drive. Check your connection and free space.")
+            }
+        }
+    }
+
+    /** Call once the outcome has been shown, so it isn't shown again. */
+    fun clearRestoreOutcome() {
+        val state = _restoreState.value
+        if (state is RestoreState.Finished || state is RestoreState.Failed) {
+            _restoreState.compareAndSet(state, RestoreState.Idle)
+        }
+    }
+
+    /** Records the restored documents in this install's own catalog. Best effort. */
+    private suspend fun updateCatalogAfterRestore(token: String) {
+        try {
+            val folder = driveService.getOrCreateFolder(token, authManager.accountState.value.driveFolderId)
+            authManager.saveDriveFolder(folder.id, folder.webViewLink)
+            syncManifest(token, folder.id)
+        } catch (e: IOException) {
+            Log.w(tag, "Catalog update after restore skipped: ${e.message}")
+        }
     }
 
     /** Keeps one catalog file on Drive, listing every document, updated in place. */
     private suspend fun syncManifest(token: String, folderId: String) = manifestLock.withLock {
         try {
             val docs = documentDao.getAllDocumentsOnce()
-            val array = JSONArray()
-            for (d in docs) {
-                array.put(JSONObject().apply {
-                    put("id", d.id)
-                    put("title", d.title)
-                    put("category", d.category)
-                    put("docType", d.docType)
-                    put("documentNumber", d.documentNumber ?: "")
-                    put("issuingAuthority", d.issuingAuthority ?: "")
-                    put("issueDate", d.issueDate ?: "")
-                    put("expiryDate", d.expiryDate ?: "")
-                    put("driveFileId", d.driveFileId ?: "")
-                    put("syncStatus", d.syncStatus)
-                    put("syncedAt", d.lastSyncedAt ?: 0L)
-                })
-            }
-            val bytes = array.toString(2).toByteArray(Charsets.UTF_8)
+            val bytes = BackupCatalog.toJson(docs).toByteArray(Charsets.UTF_8)
             val result = driveService.upload(
                 accessToken = token,
                 folderId = folderId,
