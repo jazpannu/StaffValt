@@ -20,7 +20,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.AccountCircle
 import androidx.compose.material.icons.filled.Close
-import androidx.compose.material.icons.filled.CloudDone
+import androidx.compose.material.icons.filled.CloudDownload
 import androidx.compose.material.icons.filled.CloudSync
 import androidx.compose.material.icons.filled.Folder
 import androidx.compose.material.icons.filled.Lock
@@ -71,6 +71,8 @@ fun GoogleDriveSettingsDialog(
     onDisconnect: () -> Unit,
     onToggleAutoSync: (Boolean) -> Unit,
     onSyncAll: () -> Unit,
+    onRestore: () -> Unit,
+    isRestoring: Boolean,
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
@@ -254,7 +256,7 @@ fun GoogleDriveSettingsDialog(
                             )
                             Spacer(modifier = Modifier.height(4.dp))
                             Text(
-                                text = "When connected, documents will be securely backed up to a dedicated 'StaffVault Documents' folder in your personal Google Drive.",
+                                text = "When connected, documents will be securely backed up to a dedicated 'StaffVault Documents' folder in your personal Google Drive. Documents you backed up earlier will be brought back to this phone.",
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
@@ -329,6 +331,22 @@ fun GoogleDriveSettingsDialog(
                         Icon(imageVector = Icons.Default.Sync, contentDescription = null, modifier = Modifier.size(16.dp))
                         Spacer(modifier = Modifier.width(8.dp))
                         Text("Backup All Unsynced Documents")
+                    }
+
+                    Spacer(modifier = Modifier.height(8.dp))
+
+                    FilledTonalButton(
+                        onClick = {
+                            onRestore()
+                            onDismiss()
+                        },
+                        enabled = !isRestoring,
+                        shape = RoundedCornerShape(10.dp),
+                        modifier = Modifier.fillMaxWidth().testTag("settings_restore_button")
+                    ) {
+                        Icon(imageVector = Icons.Default.CloudDownload, contentDescription = null, modifier = Modifier.size(16.dp))
+                        Spacer(modifier = Modifier.width(8.dp))
+                        Text(if (isRestoring) "Restoring…" else "Restore From Google Drive")
                     }
 
                     Spacer(modifier = Modifier.height(8.dp))

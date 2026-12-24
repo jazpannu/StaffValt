@@ -73,6 +73,7 @@ import com.pannulabs.staffvalt.data.model.DocFolder
 import com.pannulabs.staffvalt.data.model.DocumentCategory
 import com.pannulabs.staffvalt.data.model.DocumentEntity
 import com.pannulabs.staffvalt.data.model.ExpiryRules
+import com.pannulabs.staffvalt.data.repository.RestoreState
 import com.pannulabs.staffvalt.ui.components.DocumentCard
 import com.pannulabs.staffvalt.ui.components.FolderIconTile
 import com.pannulabs.staffvalt.ui.components.color
@@ -110,6 +111,7 @@ fun HomeOverviewTab(
     stats: VaultStats,
     accountState: GoogleAccountState,
     isSyncing: Boolean,
+    restoreState: RestoreState,
     searchQuery: String,
     onSearch: (String) -> Unit,
     showNoScreenLockWarning: Boolean,
@@ -164,10 +166,10 @@ fun HomeOverviewTab(
         }
 
         item(key = "backup") {
-            BackupCard(accountState, stats, isSyncing, actions)
+            BackupCard(accountState, stats, isSyncing, restoreState, actions)
         }
 
-        if (documents.isEmpty()) {
+        if (documents.isEmpty() && restoreState !is RestoreState.Running) {
             item(key = "welcome") { WelcomeCard(actions) }
         }
 
@@ -314,7 +316,13 @@ private fun GlassStat(label: String, value: String, modifier: Modifier = Modifie
 }
 
 @Composable
-private fun BackupCard(accountState: GoogleAccountState, stats: VaultStats, isSyncing: Boolean, actions: VaultActions) {
+private fun BackupCard(
+    accountState: GoogleAccountState,
+    stats: VaultStats,
+    isSyncing: Boolean,
+    restoreState: RestoreState,
+    actions: VaultActions
+) {
     when {
         !accountState.isConnected -> Notice(
             icon = Icons.Filled.CloudOff,
@@ -331,6 +339,20 @@ private fun BackupCard(accountState: GoogleAccountState, stats: VaultStats, isSy
             text = "Backups are paused until you sign in again.",
             button = "Sign in",
             onButton = actions.connectDrive
+        )
+        restoreState is RestoreState.Running -> Notice(
+            icon = Icons.Filled.CloudSync,
+            color = MaterialTheme.colorScheme.primary,
+            title = "Restoring from Google Drive…",
+            text = if (restoreState.total == 0) "Looking for documents you backed up earlier."
+            else "${restoreState.done} of ${restoreState.total} documents are back on this phone.",
+            busy = true
+        )
+        restoreState is RestoreState.Waiting -> Notice(
+            icon = Icons.Filled.CloudOff,
+            color = StatusWarning,
+            title = "Restore paused",
+            text = "Google Drive can't be reached. The restore carries on by itself."
         )
         isSyncing -> Notice(
             icon = Icons.Filled.CloudSync,
