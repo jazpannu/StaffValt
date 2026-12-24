@@ -8,8 +8,10 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Fingerprint
@@ -29,9 +31,11 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import com.pannulabs.staffvalt.ui.theme.HeroGradient
 import com.pannulabs.staffvalt.ui.theme.PrimaryBlue
+import com.pannulabs.staffvalt.ui.theme.StatusBarIcons
 
 @Composable
 fun LockScreen(onUnlock: () -> Unit, modifier: Modifier = Modifier) {
+    StatusBarIcons(onDarkBackground = true)
     Box(modifier.fillMaxSize().background(HeroGradient)) {
         Column(
             modifier = Modifier.fillMaxSize().padding(32.dp),
@@ -61,10 +65,11 @@ fun LockScreen(onUnlock: () -> Unit, modifier: Modifier = Modifier) {
                 onClick = onUnlock,
                 colors = ButtonDefaults.buttonColors(containerColor = Color.White, contentColor = PrimaryBlue),
                 shape = RoundedCornerShape(18.dp),
-                modifier = Modifier.fillMaxWidth().height(56.dp).testTag("unlock_button")
+                modifier = Modifier.fillMaxWidth().heightIn(min = 56.dp).testTag("unlock_button")
             ) {
                 Icon(Icons.Default.Fingerprint, contentDescription = null)
-                Text("  Unlock", style = MaterialTheme.typography.titleSmall)
+                Spacer(Modifier.width(8.dp))
+                Text("Unlock", style = MaterialTheme.typography.titleSmall)
             }
         }
     }

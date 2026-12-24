@@ -2,7 +2,6 @@ package com.pannulabs.staffvalt.ui.components
 
 import android.app.Activity
 import android.content.Context
-import android.content.ContextWrapper
 import android.net.Uri
 import android.provider.OpenableColumns
 import android.widget.Toast
@@ -20,18 +19,22 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
@@ -39,20 +42,23 @@ import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.CloudUpload
 import androidx.compose.material.icons.filled.CreditCard
 import androidx.compose.material.icons.filled.DocumentScanner
+import androidx.compose.material.icons.filled.ErrorOutline
 import androidx.compose.material.icons.filled.Image
 import androidx.compose.material.icons.filled.PictureAsPdf
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FilterChipDefaults
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
-import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.SheetValue
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
@@ -65,14 +71,21 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
-import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.liveRegion
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.google.mlkit.vision.documentscanner.GmsDocumentScannerOptions
@@ -81,6 +94,8 @@ import com.google.mlkit.vision.documentscanner.GmsDocumentScanningResult
 import com.pannulabs.staffvalt.data.model.DocFolder
 import com.pannulabs.staffvalt.data.model.DocumentCategory
 import com.pannulabs.staffvalt.ui.theme.HeroGradient
+import com.pannulabs.staffvalt.ui.theme.TINT_ALPHA
+import com.pannulabs.staffvalt.ui.theme.findActivity
 import com.pannulabs.staffvalt.ui.viewmodel.AddPreset
 import kotlinx.coroutines.launch
 
@@ -108,11 +123,11 @@ fun AddDocumentSheet(
     ) -> Unit,
     onDiscardScan: (Uri?) -> Unit,
     isGoogleConnected: Boolean,
+    isSaving: Boolean = false,
+    error: String? = null,
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
-    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
-
     var category by remember { mutableStateOf(preset.folder?.category ?: preset.category) }
     var folder by remember { mutableStateOf(preset.folder ?: DocFolder.of(category).first()) }
     var docType by remember { mutableStateOf(preset.docType ?: folder.types.first()) }
@@ -135,6 +150,35 @@ fun AddDocumentSheet(
 
     val effectiveType = if (useCustomType && customType.isNotBlank()) customType.trim() else docType
     val isService = category == DocumentCategory.SERVICE
+
+    // A scan is named after the type chosen when saving, since the file can be added first.
+    fun attachedName(): String? {
+        if (scanUri == null) return fileName
+        val base = effectiveType.replace(Regex("[^A-Za-z0-9]+"), "_").trim('_').ifBlank { "Scan" }
+        return if (idSides > 0) "$base.pdf" else "${base}_scan.pdf"
+    }
+
+    // Closing the form by accident must not lose a scan or typed details.
+    var askDiscard by remember { mutableStateOf(false) }
+    val saving by rememberUpdatedState(isSaving)
+    val sheetState = rememberModalBottomSheetState(
+        skipPartiallyExpanded = true,
+        confirmValueChange = remember {
+            { target ->
+                val unsaved = fileUri != null ||
+                    listOf(title, documentNumber, issuingAuthority, issueDate, notes, customType).any { it.isNotBlank() }
+                when {
+                    target != SheetValue.Hidden -> true
+                    saving -> false
+                    unsaved -> {
+                        askDiscard = true
+                        false
+                    }
+                    else -> true
+                }
+            }
+        }
+    )
 
     fun setFile(uri: Uri, name: String, mime: String, scanned: Boolean, pages: Int) {
         // Replacing a scan throws the old temporary PDF away.
@@ -169,8 +213,7 @@ fun AddDocumentSheet(
         if (result.resultCode == Activity.RESULT_OK) {
             val pdf = GmsDocumentScanningResult.fromActivityResultIntent(result.data)?.pdf
             if (pdf != null) {
-                val base = effectiveType.replace(Regex("[^A-Za-z0-9]+"), "_").trim('_').ifBlank { "Scan" }
-                setFile(pdf.uri, "${base}_scan.pdf", "application/pdf", scanned = true, pages = pdf.pageCount)
+                setFile(pdf.uri, "Scan.pdf", "application/pdf", scanned = true, pages = pdf.pageCount)
             }
         }
     }
@@ -212,8 +255,7 @@ fun AddDocumentSheet(
         scope.launch {
             try {
                 val pdf = IdCardPdf.combine(context, sides)
-                val base = effectiveType.replace(Regex("[^A-Za-z0-9]+"), "_").trim('_').ifBlank { "ID_card" }
-                setFile(Uri.fromFile(pdf), "${base}.pdf", "application/pdf", scanned = true, pages = sides.size.coerceAtMost(2))
+                setFile(Uri.fromFile(pdf), "ID_card.pdf", "application/pdf", scanned = true, pages = sides.size.coerceAtMost(2))
                 idSides = sides.size.coerceAtMost(2)
             } catch (e: Exception) {
                 Toast.makeText(context, "Could not make the ID card PDF: ${e.message}", Toast.LENGTH_LONG).show()
@@ -273,35 +315,114 @@ fun AddDocumentSheet(
         }
     }
 
+    if (askDiscard) {
+        AlertDialog(
+            onDismissRequest = { askDiscard = false },
+            title = { Text("Discard this document?") },
+            text = { Text("The file and details you added here haven't been saved.") },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        askDiscard = false
+                        dismiss()
+                    },
+                    colors = ButtonDefaults.textButtonColors(contentColor = MaterialTheme.colorScheme.error)
+                ) { Text("Discard") }
+            },
+            dismissButton = { TextButton(onClick = { askDiscard = false }) { Text("Keep editing") } }
+        )
+    }
+
     ModalBottomSheet(
         onDismissRequest = dismiss,
         sheetState = sheetState,
         containerColor = MaterialTheme.colorScheme.background,
-        modifier = modifier.navigationBarsPadding()
+        modifier = modifier
     ) {
+        Row(
+            modifier = Modifier.fillMaxWidth().padding(start = 20.dp, end = 8.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Text(
+                "Add document",
+                style = MaterialTheme.typography.headlineSmall,
+                modifier = Modifier.weight(1f).semantics { heading() }
+            )
+            IconButton(
+                onClick = { scope.launch { sheetState.hide() }.invokeOnCompletion { if (!sheetState.isVisible) dismiss() } }
+            ) { Icon(Icons.Default.Close, contentDescription = "Close") }
+        }
+
         Column(
             modifier = Modifier
+                .weight(1f, fill = false)
                 .fillMaxWidth()
                 .verticalScroll(rememberScrollState())
-                .padding(bottom = 32.dp)
+                .padding(bottom = 20.dp)
         ) {
-            Row(
-                modifier = Modifier.fillMaxWidth().padding(horizontal = 20.dp),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Column(Modifier.weight(1f)) {
-                    Text("Add document", style = MaterialTheme.typography.headlineSmall)
-                    Text(
-                        "Pick where it belongs, then scan or attach it",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
+            SectionLabel("File")
+            Column(Modifier.padding(horizontal = 20.dp)) {
+                val uri = fileUri
+                if (combining) {
+                    Row(Modifier.fillMaxWidth().padding(16.dp), verticalAlignment = Alignment.CenterVertically) {
+                        CircularProgressIndicator(Modifier.size(20.dp), strokeWidth = 2.dp)
+                        Spacer(Modifier.width(12.dp))
+                        Text("Putting both sides on one page…", style = MaterialTheme.typography.bodyMedium)
+                    }
+                } else if (uri == null) {
+                    val idFirst = folder == DocFolder.IDENTITY
+                    if (idFirst) {
+                        ScanCard(
+                            title = "Scan ID card",
+                            text = "Front and back on one page, ready to print",
+                            onClick = { startIdScan() },
+                            tag = "scan_id_button"
+                        )
+                    } else {
+                        ScanCard(
+                            title = "Scan with camera",
+                            text = "All pages in one PDF, cropped for you",
+                            onClick = { startScan() },
+                            tag = "scan_document_button"
+                        )
+                    }
+                    Spacer(Modifier.height(10.dp))
+                    Row(
+                        Modifier.fillMaxWidth().height(IntrinsicSize.Min),
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        val tile = Modifier.weight(1f).fillMaxHeight()
+                        if (idFirst) {
+                            SourceTile("Scan pages", Icons.Default.DocumentScanner, tile) { startScan() }
+                        } else {
+                            SourceTile("Scan ID card", Icons.Default.CreditCard, tile) { startIdScan() }
+                        }
+                        SourceTile("Photo", Icons.Default.Image, tile.testTag("pick_photo_button")) {
+                            photoPicker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
+                        }
+                        SourceTile("PDF file", Icons.Default.PictureAsPdf, tile.testTag("pick_document_button")) {
+                            filePicker.launch(arrayOf("application/pdf", "image/*"))
+                        }
+                    }
+                } else {
+                    AttachedFile(
+                        name = attachedName() ?: "Document",
+                        detail = when {
+                            idSides == 2 -> "ID card · front and back on one page"
+                            idSides == 1 -> "ID card · one side"
+                            scanUri != null -> "Scanned PDF · $pageCount page${if (pageCount == 1) "" else "s"}"
+                            mimeType?.contains("pdf") == true -> "PDF"
+                            else -> "Photo"
+                        },
+                        isPdf = mimeType?.contains("pdf") == true,
+                        canRescan = scanUri != null,
+                        onRescan = { if (idSides > 0) startIdScan() else startScan() },
+                        onRemove = { clearFile() }
                     )
                 }
-                IconButton(onClick = dismiss) { Icon(Icons.Default.Close, contentDescription = "Close") }
             }
 
-            Spacer(Modifier.height(16.dp))
-
+            SectionLabel("Where it belongs")
             // Service record or personal file
             CategorySwitch(
                 selected = category,
@@ -315,8 +436,7 @@ fun AddDocumentSheet(
                 },
                 modifier = Modifier.padding(horizontal = 20.dp)
             )
-
-            SectionLabel("Folder")
+            Spacer(Modifier.height(12.dp))
             LazyRow(
                 contentPadding = PaddingValues(horizontal = 20.dp),
                 horizontalArrangement = Arrangement.spacedBy(10.dp)
@@ -350,7 +470,7 @@ fun AddDocumentSheet(
                         label = { Text(type) },
                         shape = RoundedCornerShape(50),
                         colors = FilterChipDefaults.filterChipColors(
-                            selectedContainerColor = folder.color.copy(alpha = 0.16f),
+                            selectedContainerColor = folder.color.copy(alpha = TINT_ALPHA),
                             selectedLabelColor = folder.color
                         )
                     )
@@ -359,7 +479,11 @@ fun AddDocumentSheet(
                     selected = useCustomType,
                     onClick = { useCustomType = true },
                     label = { Text("Something else…") },
-                    shape = RoundedCornerShape(50)
+                    shape = RoundedCornerShape(50),
+                    colors = FilterChipDefaults.filterChipColors(
+                        selectedContainerColor = folder.color.copy(alpha = TINT_ALPHA),
+                        selectedLabelColor = folder.color
+                    )
                 )
             }
             AnimatedVisibility(useCustomType) {
@@ -374,88 +498,7 @@ fun AddDocumentSheet(
                 )
             }
 
-            SectionLabel("File")
-            Column(Modifier.padding(horizontal = 20.dp)) {
-                val uri = fileUri
-                if (combining) {
-                    Row(Modifier.fillMaxWidth().padding(16.dp), verticalAlignment = Alignment.CenterVertically) {
-                        CircularProgressIndicator(Modifier.size(20.dp), strokeWidth = 2.dp)
-                        Spacer(Modifier.width(12.dp))
-                        Text("Putting both sides on one page…", style = MaterialTheme.typography.bodyMedium)
-                    }
-                } else if (uri == null) {
-                    val idFirst = folder == DocFolder.IDENTITY
-                    if (idFirst) {
-                        ScanCard(
-                            title = "Scan ID card",
-                            text = "Scan the front, then the back. Both sides go on one page, ready to print or share.",
-                            onClick = { startIdScan() },
-                            tag = "scan_id_button"
-                        )
-                    } else {
-                        ScanCard(
-                            title = "Scan with camera",
-                            text = "Scan all pages in one go. Edges are cropped automatically; adjust corners and pick a filter before saving as PDF.",
-                            onClick = { startScan() },
-                            tag = "scan_document_button"
-                        )
-                    }
-                    Spacer(Modifier.height(10.dp))
-                    OutlinedButton(
-                        onClick = { if (idFirst) startScan() else startIdScan() },
-                        modifier = Modifier.fillMaxWidth().height(48.dp),
-                        shape = RoundedCornerShape(14.dp)
-                    ) {
-                        Icon(
-                            if (idFirst) Icons.Default.DocumentScanner else Icons.Default.CreditCard,
-                            contentDescription = null,
-                            modifier = Modifier.size(18.dp)
-                        )
-                        Spacer(Modifier.width(6.dp))
-                        Text(if (idFirst) "Multi-page scan" else "ID card, front and back on one page")
-                    }
-                    Spacer(Modifier.height(10.dp))
-                    Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                        OutlinedButton(
-                            onClick = {
-                                photoPicker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
-                            },
-                            modifier = Modifier.weight(1f).height(48.dp).testTag("pick_photo_button"),
-                            shape = RoundedCornerShape(14.dp)
-                        ) {
-                            Icon(Icons.Default.Image, contentDescription = null, modifier = Modifier.size(18.dp))
-                            Spacer(Modifier.width(6.dp))
-                            Text("Photo")
-                        }
-                        OutlinedButton(
-                            onClick = { filePicker.launch(arrayOf("application/pdf", "image/*")) },
-                            modifier = Modifier.weight(1f).height(48.dp).testTag("pick_document_button"),
-                            shape = RoundedCornerShape(14.dp)
-                        ) {
-                            Icon(Icons.Default.PictureAsPdf, contentDescription = null, modifier = Modifier.size(18.dp))
-                            Spacer(Modifier.width(6.dp))
-                            Text("PDF file")
-                        }
-                    }
-                } else {
-                    AttachedFile(
-                        name = fileName ?: "Document",
-                        detail = when {
-                            idSides == 2 -> "ID card · front and back on one page"
-                            idSides == 1 -> "ID card · one side"
-                            scanUri != null -> "Scanned PDF · $pageCount page${if (pageCount == 1) "" else "s"}"
-                            mimeType?.contains("pdf") == true -> "PDF"
-                            else -> "Photo"
-                        },
-                        isPdf = mimeType?.contains("pdf") == true,
-                        canRescan = scanUri != null,
-                        onRescan = { if (idSides > 0) startIdScan() else startScan() },
-                        onRemove = { clearFile() }
-                    )
-                }
-            }
-
-            SectionLabel("Details")
+            SectionLabel("Details (optional)")
             Column(
                 modifier = Modifier.padding(horizontal = 20.dp),
                 verticalArrangement = Arrangement.spacedBy(10.dp)
@@ -463,7 +506,7 @@ fun AddDocumentSheet(
                 OutlinedTextField(
                     value = title,
                     onValueChange = { title = it },
-                    label = { Text("Name (optional)") },
+                    label = { Text("Name") },
                     placeholder = { Text(effectiveType) },
                     singleLine = true,
                     shape = RoundedCornerShape(14.dp),
@@ -473,7 +516,7 @@ fun AddDocumentSheet(
                     OutlinedTextField(
                         value = documentNumber,
                         onValueChange = { documentNumber = it },
-                        label = { Text(if (isService) "Order / letter no." else "Document no.") },
+                        label = { Text(if (isService) "Order no." else "Document no.") },
                         singleLine = true,
                         shape = RoundedCornerShape(14.dp),
                         modifier = Modifier.weight(1f).testTag("doc_number_input")
@@ -498,7 +541,7 @@ fun AddDocumentSheet(
                     value = notes,
                     onValueChange = { notes = it },
                     label = { Text("Notes") },
-                    placeholder = { Text(if (isService) "e.g. Posted at GSSS Ludhiana" else "Optional") },
+                    placeholder = { Text(if (isService) "e.g. Posted at GSSS Ludhiana" else "Anything worth remembering") },
                     maxLines = 3,
                     shape = RoundedCornerShape(14.dp),
                     modifier = Modifier.fillMaxWidth().testTag("doc_notes_input")
@@ -533,8 +576,21 @@ fun AddDocumentSheet(
                     )
                 }
             }
+        }
 
-            Spacer(Modifier.height(20.dp))
+        // Always in reach, however long the form is.
+        HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+        Column(Modifier.padding(horizontal = 20.dp, vertical = 12.dp).imePadding()) {
+            if (error != null) {
+                Row(
+                    Modifier.padding(bottom = 10.dp).semantics(mergeDescendants = true) { liveRegion = LiveRegionMode.Polite },
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Icon(Icons.Default.ErrorOutline, contentDescription = null, tint = MaterialTheme.colorScheme.error)
+                    Spacer(Modifier.width(8.dp))
+                    Text(error, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error)
+                }
+            }
             Button(
                 onClick = {
                     onSave(
@@ -547,20 +603,27 @@ fun AddDocumentSheet(
                         null,
                         notes.takeIf { it.isNotBlank() },
                         fileUri,
-                        fileName,
+                        attachedName(),
                         mimeType,
                         autoSyncToDrive && isGoogleConnected
                     )
                 },
-                enabled = !useCustomType || customType.isNotBlank(),
+                enabled = !isSaving && !combining && (!useCustomType || customType.isNotBlank()),
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(horizontal = 20.dp)
-                    .height(56.dp)
+                    .heightIn(min = 56.dp)
                     .testTag("save_document_button"),
                 shape = RoundedCornerShape(18.dp)
             ) {
-                Text("Save to ${folder.title}", style = MaterialTheme.typography.titleSmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                if (isSaving) {
+                    CircularProgressIndicator(
+                        Modifier.size(20.dp),
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        strokeWidth = 2.dp
+                    )
+                    Spacer(Modifier.width(12.dp))
+                }
+                Text(if (isSaving) "Saving…" else "Save to ${folder.title}", style = MaterialTheme.typography.titleSmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
             }
         }
     }
@@ -569,11 +632,10 @@ fun AddDocumentSheet(
 @Composable
 private fun SectionLabel(text: String) {
     Text(
-        text = text.uppercase(),
-        style = MaterialTheme.typography.labelMedium,
-        fontWeight = FontWeight.Bold,
-        color = MaterialTheme.colorScheme.onSurfaceVariant,
-        modifier = Modifier.padding(start = 20.dp, end = 20.dp, top = 20.dp, bottom = 8.dp)
+        text = text,
+        style = MaterialTheme.typography.titleMedium,
+        color = MaterialTheme.colorScheme.onSurface,
+        modifier = Modifier.padding(start = 20.dp, end = 20.dp, top = 20.dp, bottom = 10.dp).semantics { heading() }
     )
 }
 
@@ -594,8 +656,8 @@ fun CategorySwitch(selected: DocumentCategory, onSelect: (DocumentCategory) -> U
                         .weight(1f)
                         .clip(RoundedCornerShape(50))
                         .background(bg)
-                        .clickable { onSelect(cat) }
-                        .padding(vertical = 10.dp)
+                        .selectable(isSel, role = Role.Tab) { onSelect(cat) }
+                        .heightIn(min = 48.dp)
                         .testTag("select_category_${cat.name.lowercase()}"),
                     contentAlignment = Alignment.Center
                 ) {
@@ -617,9 +679,9 @@ private fun FolderChoice(folder: DocFolder, selected: Boolean, onClick: () -> Un
         color = if (selected) folder.color.copy(alpha = 0.12f) else MaterialTheme.colorScheme.surface,
         border = BorderStroke(if (selected) 1.5.dp else 1.dp, if (selected) folder.color else MaterialTheme.colorScheme.outlineVariant),
         modifier = Modifier
-            .width(112.dp)
+            .width(116.dp)
             .clip(RoundedCornerShape(18.dp))
-            .clickable(onClick = onClick)
+            .selectable(selected, role = Role.RadioButton, onClick = onClick)
     ) {
         Column(Modifier.padding(12.dp)) {
             FolderIconTile(folder, size = 36.dp, solid = selected)
@@ -627,7 +689,6 @@ private fun FolderChoice(folder: DocFolder, selected: Boolean, onClick: () -> Un
             Text(
                 folder.title,
                 style = MaterialTheme.typography.labelMedium,
-                fontWeight = FontWeight.SemiBold,
                 maxLines = 2,
                 minLines = 2,
                 overflow = TextOverflow.Ellipsis
@@ -663,9 +724,36 @@ private fun ScanCard(title: String, text: String, onClick: () -> Unit, tag: Stri
                 Text(
                     text,
                     style = MaterialTheme.typography.bodySmall,
-                    color = Color.White.copy(alpha = 0.85f)
+                    color = Color.White.copy(alpha = 0.9f)
                 )
             }
+        }
+    }
+}
+
+/** A smaller way to add the file, next to its icon. */
+@Composable
+private fun SourceTile(text: String, icon: ImageVector, modifier: Modifier = Modifier, onClick: () -> Unit) {
+    Surface(
+        onClick = onClick,
+        shape = RoundedCornerShape(18.dp),
+        color = MaterialTheme.colorScheme.surface,
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+        modifier = modifier
+    ) {
+        Column(
+            Modifier.heightIn(min = 76.dp).padding(8.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.Center
+        ) {
+            Icon(icon, contentDescription = null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(24.dp))
+            Spacer(Modifier.height(6.dp))
+            Text(
+                text,
+                style = MaterialTheme.typography.labelMedium,
+                color = MaterialTheme.colorScheme.onSurface,
+                textAlign = TextAlign.Center
+            )
         }
     }
 }
@@ -710,12 +798,6 @@ private fun AttachedFile(
             IconButton(onClick = onRemove) { Icon(Icons.Default.Close, contentDescription = "Remove file") }
         }
     }
-}
-
-private tailrec fun Context.findActivity(): Activity? = when (this) {
-    is Activity -> this
-    is ContextWrapper -> baseContext.findActivity()
-    else -> null
 }
 
 private fun queryFileName(context: Context, uri: Uri): String? {
