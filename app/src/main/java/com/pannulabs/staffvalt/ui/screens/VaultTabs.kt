@@ -15,16 +15,21 @@ import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListScope
+import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.ArrowForward
@@ -34,18 +39,22 @@ import androidx.compose.material.icons.filled.Clear
 import androidx.compose.material.icons.filled.CloudDone
 import androidx.compose.material.icons.filled.CloudOff
 import androidx.compose.material.icons.filled.CloudSync
+import androidx.compose.material.icons.filled.CloudUpload
+import androidx.compose.material.icons.filled.FolderOpen
 import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.Search
+import androidx.compose.material.icons.filled.SearchOff
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.outlined.Circle
 import androidx.compose.material3.Button
-import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FilterChipDefaults
-import androidx.compose.material3.FilledTonalButton
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.IconButtonDefaults
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -64,9 +73,17 @@ import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalConfiguration
+import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.testTag
-import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import com.pannulabs.staffvalt.data.drive.GoogleAccountState
 import com.pannulabs.staffvalt.data.model.DocFolder
@@ -79,11 +96,12 @@ import com.pannulabs.staffvalt.ui.components.FolderIconTile
 import com.pannulabs.staffvalt.ui.components.color
 import com.pannulabs.staffvalt.ui.components.prettyDate
 import com.pannulabs.staffvalt.ui.theme.HeroGradient
-import com.pannulabs.staffvalt.ui.theme.StatusSuccess
-import com.pannulabs.staffvalt.ui.theme.StatusWarning
+import com.pannulabs.staffvalt.ui.theme.TINT_ALPHA
+import com.pannulabs.staffvalt.ui.theme.vaultColors
 import com.pannulabs.staffvalt.ui.viewmodel.AddPreset
 import com.pannulabs.staffvalt.ui.viewmodel.VaultStats
 import java.time.LocalDate
+import java.time.temporal.ChronoUnit
 
 /** Room under the list for the floating add button. */
 private val FabClearance = 96.dp
@@ -115,8 +133,10 @@ fun HomeOverviewTab(
     searchQuery: String,
     onSearch: (String) -> Unit,
     showNoScreenLockWarning: Boolean,
-    actions: VaultActions
+    actions: VaultActions,
+    listState: LazyListState = rememberLazyListState()
 ) {
+    val columns = folderColumns()
     val byFolder = remember(documents) { documents.groupBy { DocFolder.forDocument(it) } }
     val attention = remember(documents) {
         documents.filter { ExpiryRules.isExpiringSoon(it.expiryDate) || ExpiryRules.isExpired(it.expiryDate) }
@@ -128,6 +148,7 @@ fun HomeOverviewTab(
     }
 
     LazyColumn(
+        state = listState,
         modifier = Modifier.fillMaxSize().testTag("home_list"),
         contentPadding = PaddingValues(bottom = FabClearance)
     ) {
@@ -147,7 +168,12 @@ fun HomeOverviewTab(
             }
             if (results.isEmpty()) {
                 item(key = "no_results") {
-                    EmptyHint("Nothing matches \"$searchQuery\". Try an order number, office or type.")
+                    EmptyHint(
+                        "Nothing matches \"$searchQuery\". Try an order number, office or type.",
+                        icon = Icons.Filled.SearchOff,
+                        button = "Clear search",
+                        onButton = { onSearch("") }
+                    )
                 }
             }
             documentItems(results, actions)
@@ -181,12 +207,12 @@ fun HomeOverviewTab(
         item(key = "service_title") {
             SectionTitle("Service record", action = "Timeline") { actions.showTab(HomeTab.SERVICE) }
         }
-        folderGrid(DocFolder.of(DocumentCategory.SERVICE), byFolder, actions)
+        folderGrid(DocFolder.of(DocumentCategory.SERVICE), byFolder, columns, actions)
 
         item(key = "personal_title") {
-            SectionTitle("Personal file", action = "See all") { actions.showTab(HomeTab.PERSONAL) }
+            SectionTitle("Personal", action = "See all") { actions.showTab(HomeTab.PERSONAL) }
         }
-        folderGrid(DocFolder.of(DocumentCategory.PERSONAL), byFolder, actions)
+        folderGrid(DocFolder.of(DocumentCategory.PERSONAL), byFolder, columns, actions)
 
         if (recent.isNotEmpty()) {
             item(key = "recent_title") { SectionTitle("Recently added") }
@@ -203,117 +229,87 @@ private fun HeroHeader(
     onSearch: (String) -> Unit,
     actions: VaultActions
 ) {
-    Box(
+    Column(
         Modifier
             .fillMaxWidth()
-            .clip(RoundedCornerShape(bottomStart = 32.dp, bottomEnd = 32.dp))
+            .clip(RoundedCornerShape(bottomStart = 28.dp, bottomEnd = 28.dp))
             .background(HeroGradient)
+            .statusBarsPadding()
+            .padding(start = 20.dp, end = 20.dp, top = 12.dp, bottom = 20.dp)
     ) {
-        // Soft light circles for depth.
-        Box(
-            Modifier
-                .padding(start = 220.dp, top = 0.dp)
-                .size(220.dp)
-                .clip(CircleShape)
-                .background(Color.White.copy(alpha = 0.07f))
-        )
-        Column(
-            Modifier
-                .statusBarsPadding()
-                .padding(start = 20.dp, end = 12.dp, top = 12.dp, bottom = 20.dp)
-        ) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Column(Modifier.weight(1f)) {
-                    Text("StaffVault", style = MaterialTheme.typography.headlineMedium, color = Color.White)
-                    Text(
-                        "Your service record, safe and in order",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = Color.White.copy(alpha = 0.8f)
-                    )
-                }
-                DrivePill(accountState, onClick = actions.openSettings)
-                IconButton(onClick = actions.openSettings, modifier = Modifier.testTag("top_settings_button")) {
-                    Icon(Icons.Filled.Settings, contentDescription = "Settings", tint = Color.White)
-                }
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Column(Modifier.weight(1f)) {
+                Text(
+                    "StaffVault",
+                    style = MaterialTheme.typography.headlineMedium,
+                    color = Color.White,
+                    modifier = Modifier.semantics { heading() }
+                )
+                BackupSummary(stats, accountState)
             }
-
-            Spacer(Modifier.height(20.dp))
-            Row(Modifier.padding(end = 8.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                GlassStat("Service", stats.service.toString(), Modifier.weight(1f)) { actions.showTab(HomeTab.SERVICE) }
-                GlassStat("Personal", stats.personal.toString(), Modifier.weight(1f)) { actions.showTab(HomeTab.PERSONAL) }
-                GlassStat("Backed up", "${stats.synced}/${stats.total}", Modifier.weight(1f), onClick = actions.openSettings)
-            }
-
-            Spacer(Modifier.height(16.dp))
-            TextField(
-                value = searchQuery,
-                onValueChange = onSearch,
-                placeholder = { Text("Search orders, numbers, offices…") },
-                leadingIcon = { Icon(Icons.Filled.Search, contentDescription = null) },
-                trailingIcon = {
-                    if (searchQuery.isNotEmpty()) {
-                        IconButton(onClick = { onSearch("") }) { Icon(Icons.Filled.Clear, contentDescription = "Clear search") }
-                    }
-                },
-                singleLine = true,
-                shape = RoundedCornerShape(18.dp),
-                colors = TextFieldDefaults.colors(
-                    focusedContainerColor = MaterialTheme.colorScheme.surface,
-                    unfocusedContainerColor = MaterialTheme.colorScheme.surface,
-                    focusedIndicatorColor = Color.Transparent,
-                    unfocusedIndicatorColor = Color.Transparent
+            Spacer(Modifier.width(8.dp))
+            IconButton(
+                onClick = actions.openSettings,
+                colors = IconButtonDefaults.iconButtonColors(
+                    containerColor = Color.White.copy(alpha = 0.16f),
+                    contentColor = Color.White
                 ),
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(end = 8.dp)
-                    .testTag("search_input_field")
-            )
+                modifier = Modifier.size(48.dp).testTag("top_settings_button")
+            ) {
+                Icon(Icons.Filled.Settings, contentDescription = "Backup and privacy settings")
+            }
         }
+        Spacer(Modifier.height(16.dp))
+        TextField(
+            value = searchQuery,
+            onValueChange = onSearch,
+            placeholder = { Text("Search orders, numbers, offices", maxLines = 1, overflow = TextOverflow.Ellipsis) },
+            leadingIcon = { Icon(Icons.Filled.Search, contentDescription = null) },
+            trailingIcon = if (searchQuery.isEmpty()) null else {
+                { IconButton(onClick = { onSearch("") }) { Icon(Icons.Filled.Clear, contentDescription = "Clear search") } }
+            },
+            singleLine = true,
+            textStyle = MaterialTheme.typography.bodyLarge,
+            keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
+            keyboardActions = LocalFocusManager.current.let { focus -> KeyboardActions(onSearch = { focus.clearFocus() }) },
+            shape = RoundedCornerShape(18.dp),
+            colors = TextFieldDefaults.colors(
+                focusedContainerColor = MaterialTheme.colorScheme.surface,
+                unfocusedContainerColor = MaterialTheme.colorScheme.surface,
+                focusedIndicatorColor = Color.Transparent,
+                unfocusedIndicatorColor = Color.Transparent
+            ),
+            modifier = Modifier.fillMaxWidth().testTag("search_input_field")
+        )
     }
 }
 
+/** "16 documents · all backed up", with a cloud that shows the same thing at a glance. */
 @Composable
-private fun DrivePill(accountState: GoogleAccountState, onClick: () -> Unit) {
-    val ok = accountState.isConnected && !accountState.needsReauth
-    Surface(
-        shape = RoundedCornerShape(50),
-        color = Color.White.copy(alpha = 0.16f),
-        modifier = Modifier
-            .clip(RoundedCornerShape(50))
-            .clickable(onClick = onClick)
-            .testTag("top_bar_drive_chip")
-    ) {
-        Row(Modifier.padding(horizontal = 10.dp, vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
+private fun BackupSummary(stats: VaultStats, accountState: GoogleAccountState) {
+    val connected = accountState.isConnected && !accountState.needsReauth
+    val allSafe = connected && stats.total > 0 && stats.synced == stats.total
+    val text = when {
+        stats.total == 0 -> "Your service record, safe and in order"
+        allSafe -> "${countOf(stats.total)} · all backed up"
+        connected -> "${countOf(stats.total)} · ${stats.synced} backed up"
+        else -> "${countOf(stats.total)} · backup is off"
+    }
+    Row(verticalAlignment = Alignment.CenterVertically) {
+        if (stats.total > 0) {
             Icon(
-                if (ok) Icons.Filled.CloudDone else Icons.Filled.CloudOff,
+                if (allSafe) Icons.Filled.CloudDone else if (connected) Icons.Filled.CloudUpload else Icons.Filled.CloudOff,
                 contentDescription = null,
-                tint = Color.White,
-                modifier = Modifier.size(14.dp)
+                tint = Color.White.copy(alpha = 0.9f),
+                modifier = Modifier.size(16.dp)
             )
             Spacer(Modifier.width(6.dp))
-            Text(
-                if (ok) "Drive on" else "Drive off",
-                style = MaterialTheme.typography.labelSmall,
-                fontWeight = FontWeight.Bold,
-                color = Color.White
-            )
         }
+        Text(text, style = MaterialTheme.typography.bodySmall, color = Color.White.copy(alpha = 0.9f))
     }
 }
 
-@Composable
-private fun GlassStat(label: String, value: String, modifier: Modifier = Modifier, onClick: () -> Unit) {
-    Column(
-        modifier
-            .clip(RoundedCornerShape(18.dp))
-            .background(Color.White.copy(alpha = 0.14f))
-            .clickable(onClick = onClick)
-            .padding(horizontal = 14.dp, vertical = 12.dp)
-    ) {
-        Text(value, style = MaterialTheme.typography.titleLarge, color = Color.White)
-        Text(label, style = MaterialTheme.typography.labelSmall, color = Color.White.copy(alpha = 0.8f))
-    }
-}
+private fun countOf(documents: Int) = "$documents document${if (documents == 1) "" else "s"}"
 
 @Composable
 private fun BackupCard(
@@ -334,7 +330,7 @@ private fun BackupCard(
         )
         accountState.needsReauth -> Notice(
             icon = Icons.Filled.CloudOff,
-            color = StatusWarning,
+            color = MaterialTheme.vaultColors.warning,
             title = "Sign in to Google again",
             text = "Backups are paused until you sign in again.",
             button = "Sign in",
@@ -350,7 +346,7 @@ private fun BackupCard(
         )
         restoreState is RestoreState.Waiting -> Notice(
             icon = Icons.Filled.CloudOff,
-            color = StatusWarning,
+            color = MaterialTheme.vaultColors.warning,
             title = "Restore paused",
             text = "Google Drive can't be reached. The restore carries on by itself."
         )
@@ -363,9 +359,9 @@ private fun BackupCard(
         )
         stats.pendingSync > 0 -> Notice(
             icon = Icons.Filled.CloudSync,
-            color = StatusWarning,
+            color = MaterialTheme.vaultColors.warning,
             title = "${stats.pendingSync} not backed up yet",
-            text = "Back them up to Google Drive now.",
+            text = "Only on this phone",
             button = "Back up",
             onButton = actions.syncAll
         )
@@ -436,18 +432,17 @@ fun ServiceRecordTab(documents: List<DocumentEntity>, actions: VaultActions) {
         item(key = "header") {
             TabHeader("Service record", "Your career, order by order", actions)
         }
-        item(key = "glance") {
-            Row(
-                Modifier.fillMaxWidth().padding(horizontal = 16.dp),
-                horizontalArrangement = Arrangement.spacedBy(10.dp)
-            ) {
-                GlanceTile("In service since", joined?.year?.toString() ?: "—", Modifier.weight(1f))
-                GlanceTile("Transfers", (counts[DocFolder.TRANSFER] ?: 0).toString(), Modifier.weight(1f))
-                GlanceTile("Promotions", (counts[DocFolder.PROMOTION] ?: 0).toString(), Modifier.weight(1f))
-                GlanceTile("MACP", macpReached, Modifier.weight(1f))
+        if (service.isNotEmpty()) {
+            item(key = "glance") {
+                CareerSummary(
+                    joined = joined,
+                    transfers = counts[DocFolder.TRANSFER] ?: 0,
+                    promotions = counts[DocFolder.PROMOTION] ?: 0,
+                    macp = macpReached
+                )
             }
         }
-        item(key = "filters") {
+        if (service.isNotEmpty()) item(key = "filters") {
             Row(
                 Modifier
                     .fillMaxWidth()
@@ -459,16 +454,21 @@ fun ServiceRecordTab(documents: List<DocumentEntity>, actions: VaultActions) {
                     selected = filter == null,
                     onClick = { filterName = null },
                     label = { Text("All ${service.size}") },
-                    shape = RoundedCornerShape(50)
+                    shape = RoundedCornerShape(50),
+                    colors = FilterChipDefaults.filterChipColors(
+                        selectedContainerColor = MaterialTheme.colorScheme.primaryContainer,
+                        selectedLabelColor = MaterialTheme.colorScheme.onPrimaryContainer
+                    )
                 )
-                DocFolder.of(DocumentCategory.SERVICE).forEach { f ->
+                // Folders with nothing in them would only filter to an empty list.
+                DocFolder.of(DocumentCategory.SERVICE).filter { it in counts || it == filter }.forEach { f ->
                     FilterChip(
                         selected = filter == f,
                         onClick = { filterName = if (filter == f) null else f.name },
                         label = { Text("${f.title} ${counts[f] ?: 0}") },
                         shape = RoundedCornerShape(50),
                         colors = FilterChipDefaults.filterChipColors(
-                            selectedContainerColor = f.color.copy(alpha = 0.16f),
+                            selectedContainerColor = f.color.copy(alpha = TINT_ALPHA),
                             selectedLabelColor = f.color
                         )
                     )
@@ -491,46 +491,95 @@ fun ServiceRecordTab(documents: List<DocumentEntity>, actions: VaultActions) {
         }
 
         byYear.forEach { (year, docs) ->
-            item(key = "year_$year") {
-                Text(
-                    year,
-                    style = MaterialTheme.typography.titleLarge,
-                    color = MaterialTheme.colorScheme.primary,
-                    modifier = Modifier.padding(start = 20.dp, top = 12.dp, bottom = 4.dp)
-                )
-            }
+            item(key = "year_$year") { TimelineYear(year, isFirst = docs.first() == shown.first()) }
             items(docs, key = { "t_${it.id}" }) { doc ->
-                TimelineEntry(doc, isLast = doc == docs.last(), onClick = { actions.openDocument(doc.id) })
+                TimelineEntry(doc, isLast = doc == shown.last(), onClick = { actions.openDocument(doc.id) })
+            }
+        }
+    }
+}
+
+/** When the career started, how long it has been, and the milestones on file. */
+@Composable
+private fun CareerSummary(joined: LocalDate?, transfers: Int, promotions: Int, macp: String) {
+    Surface(
+        shape = RoundedCornerShape(24.dp),
+        color = MaterialTheme.colorScheme.surface,
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+        modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp)
+    ) {
+        Column(Modifier.padding(16.dp)) {
+            if (joined != null) {
+                val years = ChronoUnit.YEARS.between(joined, LocalDate.now()).coerceAtLeast(0)
+                Text(
+                    "In service since ${prettyDate(joined.toString())}",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                Text(
+                    if (years == 0L) "First year of service" else "$years year${if (years == 1L) "" else "s"} of service",
+                    style = MaterialTheme.typography.headlineSmall
+                )
+                HorizontalDivider(Modifier.padding(vertical = 14.dp), color = MaterialTheme.colorScheme.outlineVariant)
+            }
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Milestone(DocFolder.TRANSFER, transfers.toString(), "Transfers", Modifier.weight(1f))
+                Milestone(DocFolder.PROMOTION, promotions.toString(), "Promotions", Modifier.weight(1f))
+                Milestone(DocFolder.MACP, macp, "MACP", Modifier.weight(1f))
             }
         }
     }
 }
 
 @Composable
-private fun GlanceTile(label: String, value: String, modifier: Modifier = Modifier) {
-    Surface(
-        shape = RoundedCornerShape(18.dp),
-        color = MaterialTheme.colorScheme.surface,
-        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
-        modifier = modifier
+private fun Milestone(folder: DocFolder, value: String, label: String, modifier: Modifier = Modifier) {
+    Column(modifier.semantics(mergeDescendants = true) { }) {
+        Text(value, style = MaterialTheme.typography.titleLarge, color = folder.color, maxLines = 1)
+        Text(
+            label,
+            style = MaterialTheme.typography.labelSmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis
+        )
+    }
+}
+
+/** The line that ties the timeline together, drawn behind its icons and years. */
+@Composable
+private fun Modifier.timelineLine(from: Dp? = null, to: Dp? = null): Modifier {
+    val color = MaterialTheme.colorScheme.outlineVariant
+    return drawBehind {
+        val x = size.width / 2
+        drawLine(color, Offset(x, from?.toPx() ?: 0f), Offset(x, to?.toPx() ?: size.height), strokeWidth = 2.dp.toPx())
+    }
+}
+
+@Composable
+private fun TimelineYear(year: String, isFirst: Boolean) {
+    Row(
+        Modifier.fillMaxWidth().height(IntrinsicSize.Min).padding(horizontal = 16.dp),
+        verticalAlignment = Alignment.CenterVertically
     ) {
-        Column(Modifier.padding(horizontal = 12.dp, vertical = 12.dp)) {
-            Text(value, style = MaterialTheme.typography.titleLarge, maxLines = 1)
-            Text(
-                label,
-                style = MaterialTheme.typography.labelSmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis
-            )
+        Box(
+            Modifier.width(40.dp).fillMaxHeight().timelineLine(from = if (isFirst) 24.dp else null),
+            contentAlignment = Alignment.Center
+        ) {
+            Box(Modifier.size(12.dp).clip(CircleShape).background(MaterialTheme.colorScheme.primary))
         }
+        Spacer(Modifier.width(8.dp))
+        Text(
+            year,
+            style = MaterialTheme.typography.titleLarge,
+            color = MaterialTheme.colorScheme.onBackground,
+            modifier = Modifier.padding(vertical = 10.dp).semantics { heading() }
+        )
     }
 }
 
 @Composable
 private fun TimelineEntry(doc: DocumentEntity, isLast: Boolean, onClick: () -> Unit) {
     val folder = DocFolder.forDocument(doc)
-    val lineColor = MaterialTheme.colorScheme.outlineVariant
     Row(
         Modifier
             .fillMaxWidth()
@@ -541,18 +590,10 @@ private fun TimelineEntry(doc: DocumentEntity, isLast: Boolean, onClick: () -> U
             Modifier
                 .width(40.dp)
                 .fillMaxHeight()
-                .drawBehind {
-                    val x = size.width / 2
-                    drawLine(
-                        lineColor,
-                        Offset(x, 0f),
-                        Offset(x, if (isLast) 28.dp.toPx() else size.height),
-                        strokeWidth = 2.dp.toPx()
-                    )
-                },
+                .timelineLine(to = if (isLast) 28.dp else null),
             contentAlignment = Alignment.TopCenter
         ) {
-            FolderIconTile(folder, size = 32.dp, solid = true, modifier = Modifier.padding(top = 12.dp))
+            FolderIconTile(folder, size = 36.dp, solid = true, modifier = Modifier.padding(top = 12.dp))
         }
         Spacer(Modifier.width(8.dp))
         Surface(
@@ -572,7 +613,6 @@ private fun TimelineEntry(doc: DocumentEntity, isLast: Boolean, onClick: () -> U
                         doc.docType,
                         style = MaterialTheme.typography.labelMedium,
                         color = folder.color,
-                        fontWeight = FontWeight.Bold,
                         modifier = Modifier.weight(1f),
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis
@@ -613,10 +653,11 @@ private fun TimelineEntry(doc: DocumentEntity, isLast: Boolean, onClick: () -> U
 fun PersonalTab(documents: List<DocumentEntity>, actions: VaultActions) {
     val personal = remember(documents) { documents.filter { it.category == DocumentCategory.PERSONAL.name } }
     val byFolder = remember(personal) { personal.groupBy { DocFolder.forDocument(it) } }
+    val columns = folderColumns()
 
     LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(bottom = FabClearance)) {
-        item(key = "header") { TabHeader("Personal file", "IDs, certificates, bank and family papers", actions) }
-        folderGrid(DocFolder.of(DocumentCategory.PERSONAL), byFolder, actions)
+        item(key = "header") { TabHeader("Personal", "IDs, certificates, bank and family papers", actions) }
+        folderGrid(DocFolder.of(DocumentCategory.PERSONAL), byFolder, columns, actions)
         DocFolder.of(DocumentCategory.PERSONAL).forEach { f ->
             val docs = byFolder[f].orEmpty()
             if (docs.isNotEmpty()) {
@@ -649,6 +690,7 @@ fun FolderScreen(folder: DocFolder, documents: List<DocumentEntity>, actions: Va
     val docs = remember(documents, folder) {
         documents.filter { DocFolder.forDocument(it) == folder }.newestOrderFirst()
     }
+    val usual = remember(folder) { folder.types.filterNot { it.startsWith("Other") } }
     val have = remember(docs) { docs.groupingBy { it.docType.lowercase() }.eachCount() }
 
     LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(bottom = FabClearance)) {
@@ -656,7 +698,6 @@ fun FolderScreen(folder: DocFolder, documents: List<DocumentEntity>, actions: Va
             Column(
                 Modifier
                     .fillMaxWidth()
-                    .background(folder.color.copy(alpha = 0.08f))
                     .statusBarsPadding()
                     .padding(start = 4.dp, end = 16.dp, top = 4.dp, bottom = 20.dp)
             ) {
@@ -667,9 +708,9 @@ fun FolderScreen(folder: DocFolder, documents: List<DocumentEntity>, actions: Va
                     FolderIconTile(folder, size = 56.dp, solid = true)
                     Spacer(Modifier.width(14.dp))
                     Column {
-                        Text(folder.title, style = MaterialTheme.typography.headlineSmall)
+                        Text(folder.title, style = MaterialTheme.typography.headlineSmall, modifier = Modifier.semantics { heading() })
                         Text(
-                            "${docs.size} document${if (docs.size == 1) "" else "s"} · ${folder.subtitle}",
+                            folder.subtitle,
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
@@ -678,8 +719,29 @@ fun FolderScreen(folder: DocFolder, documents: List<DocumentEntity>, actions: Va
             }
         }
 
-        item(key = "checklist_title") { SectionTitle("Checklist") }
-        item(key = "checklist") {
+        if (docs.isNotEmpty()) {
+            item(key = "docs_title") { SectionTitle("Documents") }
+            documentItems(docs, actions)
+        }
+
+        if (usual.isNotEmpty()) item(key = "checklist_title") {
+            val saved = usual.count { it.lowercase() in have }
+            Column(Modifier.padding(bottom = 6.dp)) {
+                SectionTitle("Checklist", trailing = "$saved of ${usual.size} saved")
+                LinearProgressIndicator(
+                    progress = { saved / usual.size.toFloat() },
+                    color = folder.color,
+                    trackColor = folder.color.copy(alpha = 0.16f),
+                    gapSize = 0.dp,
+                    drawStopIndicator = {},
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 20.dp, vertical = 4.dp)
+                        .clearAndSetSemantics { }
+                )
+            }
+        }
+        if (usual.isNotEmpty()) item(key = "checklist") {
             Surface(
                 shape = RoundedCornerShape(20.dp),
                 color = MaterialTheme.colorScheme.surface,
@@ -687,12 +749,13 @@ fun FolderScreen(folder: DocFolder, documents: List<DocumentEntity>, actions: Va
                 modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp)
             ) {
                 Column(Modifier.padding(vertical = 6.dp)) {
-                    folder.types.filterNot { it.startsWith("Other") }.forEach { type ->
+                    usual.forEach { type ->
                         val count = have[type.lowercase()] ?: 0
                         Row(
                             Modifier
                                 .fillMaxWidth()
-                                .clickable {
+                                .heightIn(min = 48.dp)
+                                .clickable(onClickLabel = if (count > 0) "Add another" else "Scan $type") {
                                     actions.add(AddPreset(folder.category, folder, type, startScan = count == 0))
                                 }
                                 .padding(horizontal = 16.dp, vertical = 10.dp),
@@ -701,8 +764,8 @@ fun FolderScreen(folder: DocFolder, documents: List<DocumentEntity>, actions: Va
                             Icon(
                                 if (count > 0) Icons.Filled.CheckCircle else Icons.Outlined.Circle,
                                 contentDescription = null,
-                                tint = if (count > 0) StatusSuccess else MaterialTheme.colorScheme.outline,
-                                modifier = Modifier.size(20.dp)
+                                tint = if (count > 0) MaterialTheme.vaultColors.success else MaterialTheme.colorScheme.outline,
+                                modifier = Modifier.size(22.dp)
                             )
                             Spacer(Modifier.width(12.dp))
                             Text(type, style = MaterialTheme.typography.bodyMedium, modifier = Modifier.weight(1f))
@@ -713,17 +776,12 @@ fun FolderScreen(folder: DocFolder, documents: List<DocumentEntity>, actions: Va
                                     color = MaterialTheme.colorScheme.onSurfaceVariant
                                 )
                             } else {
-                                Icon(Icons.Filled.Add, contentDescription = "Add $type", tint = folder.color, modifier = Modifier.size(20.dp))
+                                Icon(Icons.Filled.Add, contentDescription = "Missing", tint = folder.color, modifier = Modifier.size(20.dp))
                             }
                         }
                     }
                 }
             }
-        }
-
-        if (docs.isNotEmpty()) {
-            item(key = "docs_title") { SectionTitle("Documents") }
-            documentItems(docs, actions)
         }
     }
 }
@@ -743,21 +801,30 @@ private fun LazyListScope.documentItems(docs: List<DocumentEntity>, actions: Vau
     }
 }
 
+/** Three folders side by side on a phone, two when text is enlarged, more on wide screens. */
+@Composable
+private fun folderColumns(): Int {
+    val config = LocalConfiguration.current
+    val tileWidth = 116 * config.fontScale.coerceIn(1f, 1.5f)
+    return (config.screenWidthDp / tileWidth).toInt().coerceIn(2, 7)
+}
+
 private fun LazyListScope.folderGrid(
     folders: List<DocFolder>,
     byFolder: Map<DocFolder, List<DocumentEntity>>,
+    columns: Int,
     actions: VaultActions
 ) {
-    folders.chunked(2).forEach { pair ->
-        item(key = "grid_${pair.first().name}") {
+    folders.chunked(columns).forEach { row ->
+        item(key = "grid_${row.first().name}") {
             Row(
                 Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 5.dp),
                 horizontalArrangement = Arrangement.spacedBy(10.dp)
             ) {
-                pair.forEach { f ->
+                row.forEach { f ->
                     FolderTile(f, byFolder[f]?.size ?: 0, Modifier.weight(1f)) { actions.openFolder(f) }
                 }
-                if (pair.size == 1) Spacer(Modifier.weight(1f))
+                repeat(columns - row.size) { Spacer(Modifier.weight(1f)) }
             }
         }
     }
@@ -766,39 +833,29 @@ private fun LazyListScope.folderGrid(
 @Composable
 private fun FolderTile(folder: DocFolder, count: Int, modifier: Modifier = Modifier, onClick: () -> Unit) {
     Surface(
-        shape = RoundedCornerShape(22.dp),
+        onClick = onClick,
+        shape = RoundedCornerShape(20.dp),
         color = MaterialTheme.colorScheme.surface,
         border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
-        modifier = modifier
-            .clip(RoundedCornerShape(22.dp))
-            .clickable(onClick = onClick)
-            .testTag("folder_${folder.name.lowercase()}")
+        modifier = modifier.testTag("folder_${folder.name.lowercase()}")
     ) {
-        Column(Modifier.padding(14.dp)) {
-            Row(verticalAlignment = Alignment.Top) {
-                FolderIconTile(folder, size = 42.dp)
-                Spacer(Modifier.weight(1f))
-                Surface(
-                    shape = RoundedCornerShape(50),
-                    color = if (count > 0) folder.color.copy(alpha = 0.12f) else MaterialTheme.colorScheme.surfaceVariant
-                ) {
-                    Text(
-                        count.toString(),
-                        style = MaterialTheme.typography.labelMedium,
-                        fontWeight = FontWeight.Bold,
-                        color = if (count > 0) folder.color else MaterialTheme.colorScheme.onSurfaceVariant,
-                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 2.dp)
-                    )
-                }
-            }
-            Spacer(Modifier.height(12.dp))
-            Text(folder.title, style = MaterialTheme.typography.titleSmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        Column(Modifier.padding(12.dp)) {
+            FolderIconTile(folder, size = 40.dp)
+            Spacer(Modifier.height(10.dp))
             Text(
-                folder.subtitle,
-                style = MaterialTheme.typography.labelSmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                maxLines = 1,
+                folder.title,
+                style = MaterialTheme.typography.labelMedium,
+                color = MaterialTheme.colorScheme.onSurface,
+                minLines = 2,
+                maxLines = 2,
                 overflow = TextOverflow.Ellipsis
+            )
+            Spacer(Modifier.height(2.dp))
+            Text(
+                if (count == 0) "Empty" else "$count saved",
+                style = MaterialTheme.typography.labelSmall,
+                color = if (count == 0) MaterialTheme.colorScheme.onSurfaceVariant else folder.color,
+                maxLines = 1
             )
         }
     }
@@ -814,28 +871,37 @@ private fun TabHeader(title: String, subtitle: String, actions: VaultActions) {
         verticalAlignment = Alignment.CenterVertically
     ) {
         Column(Modifier.weight(1f)) {
-            Text(title, style = MaterialTheme.typography.headlineMedium)
+            Text(title, style = MaterialTheme.typography.headlineMedium, modifier = Modifier.semantics { heading() })
             Text(subtitle, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
         }
         IconButton(onClick = actions.openSettings) {
-            Icon(Icons.Filled.Settings, contentDescription = "Settings")
+            Icon(Icons.Filled.Settings, contentDescription = "Backup and privacy settings")
         }
     }
 }
 
 @Composable
-private fun SectionTitle(text: String, action: String? = null, onAction: () -> Unit = {}) {
+private fun SectionTitle(text: String, trailing: String? = null, action: String? = null, onAction: () -> Unit = {}) {
     Row(
-        Modifier.fillMaxWidth().padding(start = 20.dp, end = 8.dp, top = 20.dp, bottom = 6.dp),
+        Modifier.fillMaxWidth().padding(start = 20.dp, end = 8.dp, top = 14.dp).heightIn(min = 48.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
-        Text(text, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
+        Text(text, style = MaterialTheme.typography.titleMedium, modifier = Modifier.weight(1f).semantics { heading() })
+        if (trailing != null) {
+            Text(
+                trailing,
+                style = MaterialTheme.typography.labelMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.padding(end = 12.dp)
+            )
+        }
         if (action != null) {
             Row(
                 Modifier
                     .clip(RoundedCornerShape(50))
-                    .clickable(onClick = onAction)
-                    .padding(horizontal = 12.dp, vertical = 6.dp),
+                    .clickable(onClick = onAction, role = Role.Button)
+                    .heightIn(min = 48.dp)
+                    .padding(horizontal = 12.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 Text(action, style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.primary)
@@ -861,51 +927,72 @@ private fun Notice(
     onButton: () -> Unit = {},
     busy: Boolean = false
 ) {
+    // Beside the text there is only room for the button when the text is short and not enlarged.
+    val buttonBelow = text.length > 40 || LocalConfiguration.current.fontScale > 1.15f
+    val action: @Composable (Modifier) -> Unit = { modifier ->
+        if (button != null) {
+            Button(onClick = onButton, shape = RoundedCornerShape(14.dp), modifier = modifier.heightIn(min = 48.dp)) {
+                Text(button)
+            }
+        }
+    }
     Surface(
         shape = RoundedCornerShape(22.dp),
-        color = color.copy(alpha = 0.08f),
-        border = BorderStroke(1.dp, color.copy(alpha = 0.2f)),
+        color = MaterialTheme.colorScheme.surface,
+        border = BorderStroke(1.dp, color.copy(alpha = 0.4f)),
         modifier = Modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, top = 16.dp)
     ) {
-        Row(Modifier.padding(14.dp), verticalAlignment = Alignment.CenterVertically) {
-            Box(
-                Modifier.size(40.dp).clip(RoundedCornerShape(14.dp)).background(color.copy(alpha = 0.15f)),
-                contentAlignment = Alignment.Center
-            ) {
-                if (busy) CircularProgressIndicator(Modifier.size(20.dp), strokeWidth = 2.dp, color = color)
-                else Icon(icon, contentDescription = null, tint = color, modifier = Modifier.size(22.dp))
+        Column(Modifier.padding(14.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Box(
+                    Modifier.size(44.dp).clip(RoundedCornerShape(14.dp)).background(color.copy(alpha = TINT_ALPHA)),
+                    contentAlignment = Alignment.Center
+                ) {
+                    if (busy) CircularProgressIndicator(Modifier.size(20.dp), strokeWidth = 2.dp, color = color)
+                    else Icon(icon, contentDescription = null, tint = color, modifier = Modifier.size(24.dp))
+                }
+                Spacer(Modifier.width(12.dp))
+                Column(Modifier.weight(1f)) {
+                    Text(title, style = MaterialTheme.typography.titleSmall)
+                    Text(text, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
+                if (!buttonBelow) action(Modifier.padding(start = 8.dp))
             }
-            Spacer(Modifier.width(12.dp))
-            Column(Modifier.weight(1f)) {
-                Text(title, style = MaterialTheme.typography.titleSmall)
-                Text(text, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-            }
-            if (button != null) {
-                Spacer(Modifier.width(8.dp))
-                FilledTonalButton(onClick = onButton, shape = RoundedCornerShape(12.dp)) { Text(button) }
-            }
+            if (buttonBelow) action(Modifier.fillMaxWidth().padding(top = 12.dp))
         }
     }
 }
 
 @Composable
-private fun EmptyHint(text: String, button: String? = null, onButton: () -> Unit = {}) {
+private fun EmptyHint(
+    text: String,
+    icon: ImageVector = Icons.Filled.FolderOpen,
+    button: String? = null,
+    onButton: () -> Unit = {}
+) {
     Column(
         Modifier.fillMaxWidth().padding(horizontal = 32.dp, vertical = 28.dp),
         horizontalAlignment = Alignment.CenterHorizontally
     ) {
+        Box(
+            Modifier.size(64.dp).clip(RoundedCornerShape(22.dp)).background(MaterialTheme.colorScheme.primaryContainer),
+            contentAlignment = Alignment.Center
+        ) {
+            Icon(icon, contentDescription = null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(32.dp))
+        }
+        Spacer(Modifier.height(16.dp))
         Text(
             text,
             style = MaterialTheme.typography.bodyMedium,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
-            textAlign = androidx.compose.ui.text.style.TextAlign.Center
+            textAlign = TextAlign.Center
         )
         if (button != null) {
             Spacer(Modifier.height(14.dp))
             Button(
                 onClick = onButton,
                 shape = RoundedCornerShape(14.dp),
-                colors = ButtonDefaults.buttonColors()
+                modifier = Modifier.heightIn(min = 48.dp)
             ) { Text(button) }
         }
     }

@@ -20,18 +20,20 @@ import androidx.compose.material.icons.filled.Stairs
 import androidx.compose.material.icons.filled.SwapHoriz
 import androidx.compose.material.icons.filled.Verified
 import androidx.compose.material3.Icon
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.ReadOnlyComposable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import com.pannulabs.staffvalt.data.model.DocFolder
 import com.pannulabs.staffvalt.data.model.ExpiryRules
-import com.pannulabs.staffvalt.ui.theme.FolderPalette
+import com.pannulabs.staffvalt.ui.theme.TINT_ALPHA
+import com.pannulabs.staffvalt.ui.theme.vaultColors
 import java.time.format.DateTimeFormatter
 import java.util.Locale
 
@@ -54,9 +56,10 @@ val DocFolder.icon: ImageVector
     }
 
 val DocFolder.color: Color
-    get() = FolderPalette[ordinal % FolderPalette.size]
+    @Composable @ReadOnlyComposable
+    get() = MaterialTheme.vaultColors.folders.let { it[ordinal % it.size] }
 
-/** A rounded tile with the folder's icon on a soft gradient of its colour. */
+/** A rounded tile with the folder's icon on its colour, or on a soft tint of it. */
 @Composable
 fun FolderIconTile(folder: DocFolder, modifier: Modifier = Modifier, size: Dp = 44.dp, solid: Boolean = false) {
     val c = folder.color
@@ -65,15 +68,14 @@ fun FolderIconTile(folder: DocFolder, modifier: Modifier = Modifier, size: Dp = 
             .size(size)
             .clip(RoundedCornerShape(size * 0.32f))
             .background(
-                if (solid) Brush.linearGradient(listOf(c, c.copy(alpha = 0.75f)))
-                else Brush.linearGradient(listOf(c.copy(alpha = 0.18f), c.copy(alpha = 0.08f)))
+                if (solid) c else c.copy(alpha = TINT_ALPHA)
             ),
         contentAlignment = Alignment.Center
     ) {
         Icon(
             imageVector = folder.icon,
             contentDescription = null,
-            tint = if (solid) Color.White else c,
+            tint = if (solid) MaterialTheme.vaultColors.onFolder else c,
             modifier = Modifier.size(size * 0.5f)
         )
     }

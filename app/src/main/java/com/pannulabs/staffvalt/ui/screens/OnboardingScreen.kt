@@ -12,6 +12,7 @@ import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
+import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -84,6 +85,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.pannulabs.staffvalt.R
 import com.pannulabs.staffvalt.data.drive.GoogleAccountState
 import com.pannulabs.staffvalt.ui.theme.HeroGradient
+import com.pannulabs.staffvalt.ui.theme.StatusBarIcons
 import com.pannulabs.staffvalt.ui.viewmodel.VaultViewModel
 
 private const val STEPS = 2
@@ -141,6 +143,7 @@ fun OnboardingContent(
     BoxWithConstraints(modifier.fillMaxSize().background(MaterialTheme.colorScheme.background)) {
         val sideBySide = maxWidth > maxHeight
         val heroHeight = maxHeight * 0.28f
+        StatusBarIcons(onDarkBackground = !sideBySide || isSystemInDarkTheme())
         AnimatedContent(
             targetState = step,
             transitionSpec = {

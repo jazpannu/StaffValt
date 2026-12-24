@@ -95,11 +95,18 @@ class VaultViewModel(application: Application) : AndroidViewModel(application) {
 
     val showAddDialog = MutableStateFlow(false)
 
+    /** True while the add form's document is being encrypted and saved. */
+    val isSaving = MutableStateFlow(false)
+
+    /** Why the last save failed. The add form shows it, since the form covers the snackbar. */
+    val saveError = MutableStateFlow<String?>(null)
+
     /** What the add form opens with: a category, and optionally a folder and type. */
     val addPreset = MutableStateFlow(AddPreset())
 
     fun openAdd(preset: AddPreset = AddPreset()) {
         addPreset.value = preset
+        saveError.value = null
         showAddDialog.value = true
     }
     val showAccountDialog = MutableStateFlow(false)
@@ -168,6 +175,9 @@ class VaultViewModel(application: Application) : AndroidViewModel(application) {
         mimeType: String?,
         autoSync: Boolean
     ) {
+        if (isSaving.value) return
+        isSaving.value = true
+        saveError.value = null
         viewModelScope.launch {
             try {
                 container.ready.await()
@@ -188,9 +198,11 @@ class VaultViewModel(application: Application) : AndroidViewModel(application) {
                 if (shouldSync) scheduler.syncDocument(newId)
                 discardScan(fileUri)
                 showAddDialog.value = false
+                isSaving.value = false // Before the message, which waits until the screen has shown it.
                 _eventFlow.emit(if (shouldSync) "Document saved. Backing up to Google Drive." else "Document saved securely.")
             } catch (e: Exception) {
-                _eventFlow.emit("Could not save the document: ${e.message}")
+                isSaving.value = false
+                saveError.value = "Could not save the document: ${e.message}"
             }
         }
     }

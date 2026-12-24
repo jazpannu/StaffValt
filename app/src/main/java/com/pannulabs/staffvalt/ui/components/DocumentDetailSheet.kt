@@ -1,7 +1,12 @@
 package com.pannulabs.staffvalt.ui.components
 
 import android.content.Intent
+import android.graphics.Bitmap
+import android.graphics.BitmapFactory
 import android.net.Uri
+import android.widget.Toast
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -9,44 +14,39 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Badge
-import androidx.compose.material.icons.filled.CalendarToday
+import androidx.compose.material.icons.automirrored.filled.OpenInNew
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.CloudDone
 import androidx.compose.material.icons.filled.CloudUpload
-import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Description
-import androidx.compose.material.icons.filled.Event
-import androidx.compose.material.icons.filled.FolderShared
+import androidx.compose.material.icons.filled.ErrorOutline
 import androidx.compose.material.icons.filled.Image
-import androidx.compose.material.icons.filled.Numbers
-import androidx.compose.material.icons.filled.OpenInNew
-import androidx.compose.material.icons.filled.Person
 import androidx.compose.material.icons.filled.PictureAsPdf
 import androidx.compose.material.icons.filled.Share
+import androidx.compose.material.icons.outlined.Delete
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
-import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.Checkbox
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
-import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -54,42 +54,35 @@ import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
-import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
-import android.graphics.Bitmap
-import android.graphics.BitmapFactory
-import android.widget.Toast
-import androidx.compose.foundation.Image
-import androidx.compose.runtime.produceState
-import androidx.compose.runtime.rememberCoroutineScope
-import androidx.compose.ui.graphics.ImageBitmap
-import androidx.compose.ui.graphics.asImageBitmap
 import androidx.core.content.FileProvider
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.launch
-import kotlinx.coroutines.withContext
 import com.pannulabs.staffvalt.data.model.DocFolder
 import com.pannulabs.staffvalt.data.model.DocumentCategory
 import com.pannulabs.staffvalt.data.model.DocumentEntity
 import com.pannulabs.staffvalt.data.model.SyncStatus
-import com.pannulabs.staffvalt.ui.theme.PersonalCatColor
-import com.pannulabs.staffvalt.ui.theme.PrimaryBlue
-import com.pannulabs.staffvalt.ui.theme.ServiceCatColor
-import com.pannulabs.staffvalt.ui.theme.StatusError
-import com.pannulabs.staffvalt.ui.theme.StatusSuccess
+import com.pannulabs.staffvalt.ui.theme.vaultColors
 import java.io.File
-import java.text.SimpleDateFormat
-import java.util.Date
 import java.util.Locale
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -149,305 +142,125 @@ fun DocumentDetailSheet(
 
     val isPersonal = document.category == DocumentCategory.PERSONAL.name
     val folder = DocFolder.forDocument(document)
+    val hasFile = remember(document.localFilePath) { document.localFilePath?.let { File(it).exists() } == true }
+
+    fun share() {
+        if (document.localFilePath != null) {
+            launchWithFile(Intent.ACTION_SEND)
+            return
+        }
+        val sendIntent = Intent(Intent.ACTION_SEND).apply {
+            type = "text/plain"
+            putExtra(Intent.EXTRA_SUBJECT, document.title)
+            putExtra(
+                Intent.EXTRA_TEXT,
+                "${document.title}\nType: ${document.docType}" +
+                    (document.documentNumber?.let { "\nNumber: $it" } ?: "") +
+                    (document.expiryDate?.let { "\nExpires: $it" } ?: "")
+            )
+        }
+        context.startActivity(Intent.createChooser(sendIntent, "Share document"))
+    }
 
     ModalBottomSheet(
         onDismissRequest = onDismiss,
         sheetState = sheetState,
-        containerColor = MaterialTheme.colorScheme.surface,
-        modifier = modifier.navigationBarsPadding()
+        containerColor = MaterialTheme.colorScheme.background,
+        modifier = modifier
     ) {
         Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 20.dp)
                 .verticalScroll(rememberScrollState())
-                .padding(bottom = 32.dp)
+                .padding(start = 20.dp, end = 20.dp, bottom = 16.dp),
+            verticalArrangement = Arrangement.spacedBy(16.dp)
         ) {
-            // Header: Category Pill & Close
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    FolderIconTile(folder, size = 40.dp, solid = true)
-                    Spacer(modifier = Modifier.width(10.dp))
-                    Column {
-                        Text(
-                            text = folder.title,
-                            style = MaterialTheme.typography.labelLarge,
-                            color = folder.color
-                        )
-                        Text(
-                            text = if (isPersonal) "Personal file" else "Service record",
-                            style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                    }
-                }
-
-                IconButton(onClick = onDismiss) {
-                    Icon(imageVector = Icons.Default.Close, contentDescription = "Close")
-                }
-            }
-
-            Spacer(modifier = Modifier.height(12.dp))
-
-            // Title
-            Text(
-                text = document.title,
-                style = MaterialTheme.typography.headlineSmall,
-                fontWeight = FontWeight.Bold,
-                color = MaterialTheme.colorScheme.onSurface
-            )
-
-            Text(
-                text = document.docType,
-                style = MaterialTheme.typography.titleSmall,
-                color = folder.color,
-                fontWeight = FontWeight.SemiBold
-            )
-
-            Spacer(modifier = Modifier.height(16.dp))
-
-            // Google Drive Cloud Backup Status Card
-            Surface(
-                shape = RoundedCornerShape(14.dp),
-                color = if (document.syncStatus == SyncStatus.SYNCED.name) {
-                    StatusSuccess.copy(alpha = 0.12f)
-                } else {
-                    MaterialTheme.colorScheme.surfaceVariant
-                },
-                border = CardDefaults.outlinedCardBorder(),
-                modifier = Modifier.fillMaxWidth()
-            ) {
-                Column(modifier = Modifier.padding(14.dp)) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            Icon(
-                                imageVector = if (document.syncStatus == SyncStatus.SYNCED.name) Icons.Default.CloudDone else Icons.Default.CloudUpload,
-                                contentDescription = null,
-                                tint = if (document.syncStatus == SyncStatus.SYNCED.name) StatusSuccess else PrimaryBlue,
-                                modifier = Modifier.size(20.dp)
-                            )
-                            Spacer(modifier = Modifier.width(8.dp))
-                            Text(
-                                text = if (document.syncStatus == SyncStatus.SYNCED.name) "Backed up to Google Drive" else "Google Drive Status: ${document.syncStatus}",
-                                style = MaterialTheme.typography.labelLarge,
-                                fontWeight = FontWeight.Bold,
-                                color = if (document.syncStatus == SyncStatus.SYNCED.name) StatusSuccess else MaterialTheme.colorScheme.onSurface
-                            )
-                        }
-
-                        if (document.syncStatus != SyncStatus.SYNCED.name) {
-                            FilledTonalButton(
-                                onClick = { onSyncNow(document.id) },
-                                shape = RoundedCornerShape(8.dp),
-                                modifier = Modifier.testTag("detail_sync_button")
-                            ) {
-                                Text("Sync Now", fontSize = 12.sp)
-                            }
-                        }
-                    }
-
-                    Spacer(modifier = Modifier.height(4.dp))
+            Row(verticalAlignment = Alignment.Top) {
+                FolderIconTile(folder, size = 48.dp, solid = true)
+                Spacer(Modifier.width(14.dp))
+                Column(Modifier.weight(1f)) {
                     Text(
-                        text = "Drive Folder: StaffVault Documents",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-
-                    if (!document.driveWebViewLink.isNullOrBlank()) {
-                        Spacer(modifier = Modifier.height(8.dp))
-                        Button(
-                            onClick = {
-                                try {
-                                    val intent = Intent(Intent.ACTION_VIEW, Uri.parse(document.driveWebViewLink))
-                                    context.startActivity(intent)
-                                } catch (e: Exception) {
-                                    // fallback
-                                }
-                            },
-                            shape = RoundedCornerShape(8.dp),
-                            colors = ButtonDefaults.buttonColors(containerColor = PrimaryBlue),
-                            modifier = Modifier.testTag("open_in_drive_button")
-                        ) {
-                            Icon(
-                                imageVector = Icons.Default.OpenInNew,
-                                contentDescription = null,
-                                modifier = Modifier.size(16.dp)
-                            )
-                            Spacer(modifier = Modifier.width(8.dp))
-                            Text("Open in Google Drive", fontSize = 12.sp)
-                        }
-                    }
-                }
-            }
-
-            Spacer(modifier = Modifier.height(16.dp))
-
-            // File Preview (if present)
-            if (document.localFilePath != null) {
-                val file = File(document.localFilePath)
-                if (file.exists()) {
-                    Text(
-                        text = "Attached File Preview",
-                        style = MaterialTheme.typography.labelMedium,
-                        fontWeight = FontWeight.Bold,
-                        color = MaterialTheme.colorScheme.onSurface
-                    )
-                    Spacer(modifier = Modifier.height(8.dp))
-
-                    if (document.mimeType?.startsWith("image/") == true) {
-                        Box(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .height(180.dp)
-                                .clip(RoundedCornerShape(12.dp))
-                                .background(MaterialTheme.colorScheme.surfaceVariant)
-                        ) {
-                            preview?.let { bitmap ->
-                                Image(
-                                    bitmap = bitmap,
-                                    contentDescription = document.title,
-                                    modifier = Modifier.fillMaxWidth().height(180.dp),
-                                    contentScale = ContentScale.Crop
-                                )
-                            }
-                        }
-                    } else {
-                        Surface(
-                            shape = RoundedCornerShape(12.dp),
-                            color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.6f),
-                            modifier = Modifier.fillMaxWidth()
-                        ) {
-                            Row(
-                                modifier = Modifier.padding(14.dp),
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                Icon(
-                                    imageVector = if (document.mimeType?.contains("pdf") == true) Icons.Default.PictureAsPdf else Icons.Default.Description,
-                                    contentDescription = null,
-                                    tint = PrimaryBlue,
-                                    modifier = Modifier.size(32.dp)
-                                )
-                                Spacer(modifier = Modifier.width(12.dp))
-                                Column {
-                                    Text(
-                                        text = document.fileName ?: "Document File",
-                                        style = MaterialTheme.typography.bodyMedium,
-                                        fontWeight = FontWeight.SemiBold,
-                                        color = MaterialTheme.colorScheme.onSurface
-                                    )
-                                    Text(
-                                        text = "${formatFileSize(document.fileSizeBytes)} • ${document.mimeType}",
-                                        style = MaterialTheme.typography.bodySmall,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                                    )
-                                }
-                            }
-                        }
-                    }
-                    Spacer(modifier = Modifier.height(8.dp))
-                    OutlinedButton(
-                        onClick = { launchWithFile(Intent.ACTION_VIEW) },
-                        modifier = Modifier.fillMaxWidth().testTag("open_file_button"),
-                        shape = RoundedCornerShape(12.dp)
-                    ) {
-                        Icon(imageVector = Icons.Default.OpenInNew, contentDescription = null, modifier = Modifier.size(16.dp))
-                        Spacer(modifier = Modifier.width(6.dp))
-                        Text("Open File", fontSize = 13.sp)
-                    }
-                    Spacer(modifier = Modifier.height(16.dp))
-                }
-            }
-
-            // Metadata Fields
-            Text(
-                text = "Document Details",
-                style = MaterialTheme.typography.labelMedium,
-                fontWeight = FontWeight.Bold,
-                color = MaterialTheme.colorScheme.onSurface
-            )
-            Spacer(modifier = Modifier.height(8.dp))
-
-            DetailRow(icon = Icons.Default.Numbers, label = if (isPersonal) "Document no." else "Order / letter no.", value = document.documentNumber ?: "Not added")
-            DetailRow(icon = Icons.Default.FolderShared, label = "Issued by", value = document.issuingAuthority ?: "Not added")
-            DetailRow(icon = Icons.Default.CalendarToday, label = if (isPersonal) "Issue date" else "Order date", value = prettyDate(document.issueDate) ?: "Not added")
-            if (!document.expiryDate.isNullOrBlank()) {
-                DetailRow(icon = Icons.Default.Event, label = "Valid until", value = prettyDate(document.expiryDate) ?: "")
-            }
-
-            if (!document.notes.isNullOrBlank()) {
-                Spacer(modifier = Modifier.height(10.dp))
-                Text(
-                    text = "Notes & Remarks",
-                    style = MaterialTheme.typography.labelMedium,
-                    fontWeight = FontWeight.Bold,
-                    color = MaterialTheme.colorScheme.onSurface
-                )
-                Spacer(modifier = Modifier.height(4.dp))
-                Surface(
-                    shape = RoundedCornerShape(10.dp),
-                    color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f),
-                    modifier = Modifier.fillMaxWidth()
-                ) {
-                    Text(
-                        text = document.notes,
-                        style = MaterialTheme.typography.bodySmall,
+                        text = document.title,
+                        style = MaterialTheme.typography.titleLarge,
                         color = MaterialTheme.colorScheme.onSurface,
-                        modifier = Modifier.padding(10.dp)
+                        modifier = Modifier.semantics { heading() }
                     )
+                    Text(
+                        text = if (document.title.equals(document.docType, ignoreCase = true)) folder.title
+                        else "${document.docType} · ${folder.title}",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = folder.color
+                    )
+                    ExpiryChip(document.expiryDate)
+                }
+                IconButton(onClick = onDismiss) { Icon(Icons.Default.Close, contentDescription = "Close") }
+            }
+
+            if (hasFile) {
+                FilePreview(document, preview, isImage, onOpen = { launchWithFile(Intent.ACTION_VIEW) })
+            }
+
+            // What people open a document for comes first: reading it and sending it to an office.
+            Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                if (hasFile) {
+                    SheetButton(
+                        "Open",
+                        Icons.AutoMirrored.Filled.OpenInNew,
+                        onClick = { launchWithFile(Intent.ACTION_VIEW) },
+                        modifier = Modifier.weight(1f).testTag("open_file_button")
+                    )
+                }
+                FilledTonalButton(
+                    onClick = { share() },
+                    shape = RoundedCornerShape(16.dp),
+                    modifier = Modifier.weight(1f).heightIn(min = 52.dp).testTag("share_document_button")
+                ) {
+                    Icon(Icons.Default.Share, contentDescription = null, modifier = Modifier.size(20.dp))
+                    Spacer(Modifier.width(8.dp))
+                    Text("Share")
                 }
             }
 
-            Spacer(modifier = Modifier.height(24.dp))
+            SheetCard {
+                DetailRow(if (isPersonal) "Document no." else "Order / letter no.", document.documentNumber)
+                RowDivider()
+                DetailRow(if (isPersonal) "Issue date" else "Order date", prettyDate(document.issueDate))
+                RowDivider()
+                DetailRow("Issued by", document.issuingAuthority)
+                if (!document.expiryDate.isNullOrBlank()) {
+                    RowDivider()
+                    DetailRow("Valid until", prettyDate(document.expiryDate))
+                }
+                if (!document.notes.isNullOrBlank()) {
+                    RowDivider()
+                    Column(Modifier.padding(horizontal = 16.dp, vertical = 12.dp)) {
+                        Text("Notes", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        Spacer(Modifier.height(2.dp))
+                        Text(document.notes, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurface)
+                    }
+                }
+            }
 
-            // Action Buttons: Share & Delete
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(12.dp)
+            BackupRow(
+                document = document,
+                onSyncNow = { onSyncNow(document.id) },
+                onOpenInDrive = {
+                    try {
+                        context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(document.driveWebViewLink)))
+                    } catch (e: Exception) {
+                        Toast.makeText(context, "No app here can open Google Drive.", Toast.LENGTH_SHORT).show()
+                    }
+                }
+            )
+
+            TextButton(
+                onClick = { showDeleteConfirm = true },
+                colors = ButtonDefaults.textButtonColors(contentColor = MaterialTheme.colorScheme.error),
+                modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp).testTag("delete_document_button")
             ) {
-                OutlinedButton(
-                    onClick = {
-                        if (document.localFilePath != null) {
-                            launchWithFile(Intent.ACTION_SEND)
-                        } else {
-                            val sendIntent = Intent(Intent.ACTION_SEND).apply {
-                                type = "text/plain"
-                                putExtra(Intent.EXTRA_SUBJECT, document.title)
-                                putExtra(
-                                    Intent.EXTRA_TEXT,
-                                    "${document.title}\nType: ${document.docType}" +
-                                        (document.documentNumber?.let { "\nNumber: $it" } ?: "") +
-                                        (document.expiryDate?.let { "\nExpires: $it" } ?: "")
-                                )
-                            }
-                            context.startActivity(Intent.createChooser(sendIntent, "Share document"))
-                        }
-                    },
-                    modifier = Modifier.weight(1f).testTag("share_document_button"),
-                    shape = RoundedCornerShape(12.dp)
-                ) {
-                    Icon(imageVector = Icons.Default.Share, contentDescription = null, modifier = Modifier.size(16.dp))
-                    Spacer(modifier = Modifier.width(6.dp))
-                    Text("Share", fontSize = 13.sp)
-                }
-
-                Button(
-                    onClick = { showDeleteConfirm = true },
-                    modifier = Modifier.weight(1f).testTag("delete_document_button"),
-                    colors = ButtonDefaults.buttonColors(containerColor = StatusError),
-                    shape = RoundedCornerShape(12.dp)
-                ) {
-                    Icon(imageVector = Icons.Default.Delete, contentDescription = null, modifier = Modifier.size(16.dp))
-                    Spacer(modifier = Modifier.width(6.dp))
-                    Text("Delete", fontSize = 13.sp)
-                }
+                Icon(Icons.Outlined.Delete, contentDescription = null, modifier = Modifier.size(20.dp))
+                Spacer(Modifier.width(8.dp))
+                Text("Delete document")
             }
         }
     }
@@ -455,22 +268,23 @@ fun DocumentDetailSheet(
     if (showDeleteConfirm) {
         AlertDialog(
             onDismissRequest = { showDeleteConfirm = false },
-            title = { Text("Delete Document?") },
+            icon = { Icon(Icons.Outlined.Delete, contentDescription = null, tint = MaterialTheme.colorScheme.error) },
+            title = { Text("Delete this document?") },
             text = {
                 Column {
-                    Text("Are you sure you want to remove '${document.title}' from StaffVault?")
+                    Text("\"${document.title}\" will be removed from this phone. You can't undo this.")
                     if (document.driveFileId != null) {
-                        Spacer(modifier = Modifier.height(12.dp))
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            Checkbox(
-                                checked = alsoDeleteFromDrive,
-                                onCheckedChange = { alsoDeleteFromDrive = it }
-                            )
-                            Spacer(modifier = Modifier.width(6.dp))
-                            Text(
-                                "Also delete file from Google Drive folder",
-                                style = MaterialTheme.typography.bodySmall
-                            )
+                        Spacer(Modifier.height(8.dp))
+                        Row(
+                            Modifier
+                                .fillMaxWidth()
+                                .heightIn(min = 48.dp)
+                                .toggleable(alsoDeleteFromDrive, role = Role.Checkbox) { alsoDeleteFromDrive = it },
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Checkbox(checked = alsoDeleteFromDrive, onCheckedChange = null)
+                            Spacer(Modifier.width(12.dp))
+                            Text("Also delete the copy in Google Drive", style = MaterialTheme.typography.bodyMedium)
                         }
                     }
                 }
@@ -482,50 +296,159 @@ fun DocumentDetailSheet(
                         onDelete(document, alsoDeleteFromDrive)
                         onDismiss()
                     },
-                    colors = ButtonDefaults.buttonColors(containerColor = StatusError)
-                ) {
-                    Text("Delete")
-                }
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = MaterialTheme.colorScheme.error,
+                        contentColor = MaterialTheme.colorScheme.onError
+                    )
+                ) { Text("Delete") }
             },
             dismissButton = {
-                TextButton(onClick = { showDeleteConfirm = false }) {
-                    Text("Cancel")
-                }
+                TextButton(onClick = { showDeleteConfirm = false }) { Text("Keep it") }
             }
         )
     }
 }
 
+/** The attached file: the picture itself, or a card naming the PDF. Tapping either opens it. */
 @Composable
-private fun DetailRow(
-    icon: androidx.compose.ui.graphics.vector.ImageVector,
-    label: String,
-    value: String
-) {
+private fun FilePreview(document: DocumentEntity, preview: ImageBitmap?, isImage: Boolean, onOpen: () -> Unit) {
+    if (isImage) {
+        Box(
+            Modifier
+                .fillMaxWidth()
+                .height(200.dp)
+                .clip(RoundedCornerShape(20.dp))
+                .background(MaterialTheme.colorScheme.surfaceVariant)
+                .clickable(onClickLabel = "Open", role = Role.Button, onClick = onOpen)
+        ) {
+            preview?.let {
+                Image(it, contentDescription = "Photo of ${document.title}", Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
+            }
+        }
+        return
+    }
+    val isPdf = document.mimeType?.contains("pdf") == true
+    Surface(
+        onClick = onOpen,
+        shape = RoundedCornerShape(20.dp),
+        color = MaterialTheme.colorScheme.surface,
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+        modifier = Modifier.fillMaxWidth()
+    ) {
+        Row(Modifier.padding(14.dp), verticalAlignment = Alignment.CenterVertically) {
+            Icon(
+                if (isPdf) Icons.Default.PictureAsPdf else Icons.Default.Description,
+                contentDescription = null,
+                tint = MaterialTheme.colorScheme.primary,
+                modifier = Modifier.size(32.dp)
+            )
+            Spacer(Modifier.width(14.dp))
+            Column(Modifier.weight(1f)) {
+                Text(
+                    document.fileName ?: "Attached file",
+                    style = MaterialTheme.typography.titleSmall,
+                    color = MaterialTheme.colorScheme.onSurface,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+                Text(
+                    "${if (isPdf) "PDF" else "File"} · ${formatFileSize(document.fileSizeBytes)}",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
+        }
+    }
+}
+
+/** Whether the document is in Google Drive, in words, with the one thing to do about it. */
+@Composable
+private fun BackupRow(document: DocumentEntity, onSyncNow: () -> Unit, onOpenInDrive: () -> Unit) {
+    val status = SyncStatus.entries.firstOrNull { it.name == document.syncStatus } ?: SyncStatus.LOCAL_ONLY
+    val color = when (status) {
+        SyncStatus.SYNCED -> MaterialTheme.vaultColors.success
+        SyncStatus.ERROR -> MaterialTheme.colorScheme.error
+        SyncStatus.SYNCING -> MaterialTheme.colorScheme.primary
+        SyncStatus.PENDING_SYNC, SyncStatus.LOCAL_ONLY -> MaterialTheme.vaultColors.warning
+    }
+    val (title, text) = when (status) {
+        SyncStatus.SYNCED -> "Backed up" to "In your Google Drive"
+        SyncStatus.SYNCING -> "Backing up…" to "Uploading to your Google Drive"
+        SyncStatus.PENDING_SYNC -> "Waiting to back up" to "Uploads when you're online"
+        SyncStatus.ERROR -> "Backup failed" to (document.syncErrorMessage ?: "Check your connection and try again")
+        SyncStatus.LOCAL_ONLY -> "Not backed up" to "Only on this phone"
+    }
+    SheetCard {
+        Row(
+            Modifier.heightIn(min = 64.dp).padding(start = 16.dp, end = 8.dp, top = 8.dp, bottom = 8.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            if (status == SyncStatus.SYNCING) {
+                CircularProgressIndicator(Modifier.size(24.dp), color = color, strokeWidth = 2.dp)
+            } else {
+                Icon(
+                    when (status) {
+                        SyncStatus.SYNCED -> Icons.Default.CloudDone
+                        SyncStatus.ERROR -> Icons.Default.ErrorOutline
+                        else -> Icons.Default.CloudUpload
+                    },
+                    contentDescription = null,
+                    tint = color,
+                    modifier = Modifier.size(24.dp)
+                )
+            }
+            Spacer(Modifier.width(14.dp))
+            Column(Modifier.weight(1f)) {
+                Text(title, style = MaterialTheme.typography.titleSmall, color = MaterialTheme.colorScheme.onSurface)
+                Text(
+                    text,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 3,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+            if (status == SyncStatus.SYNCED) {
+                if (!document.driveWebViewLink.isNullOrBlank()) {
+                    TextButton(
+                        onClick = onOpenInDrive,
+                        modifier = Modifier.heightIn(min = 48.dp).testTag("open_in_drive_button")
+                    ) { Text("View in Drive") }
+                }
+            } else if (status != SyncStatus.SYNCING) {
+                TextButton(
+                    onClick = onSyncNow,
+                    modifier = Modifier.heightIn(min = 48.dp).testTag("detail_sync_button")
+                ) { Text(if (status == SyncStatus.ERROR) "Try again" else "Back up now") }
+            }
+        }
+    }
+}
+
+@Composable
+private fun DetailRow(label: String, value: String?) {
+    val missing = value.isNullOrBlank()
     Row(
-        modifier = Modifier
+        Modifier
             .fillMaxWidth()
-            .padding(vertical = 4.dp),
+            .heightIn(min = 48.dp)
+            .padding(horizontal = 16.dp, vertical = 12.dp)
+            .semantics(mergeDescendants = true) { },
         verticalAlignment = Alignment.CenterVertically
     ) {
-        Icon(
-            imageVector = icon,
-            contentDescription = null,
-            tint = MaterialTheme.colorScheme.onSurfaceVariant,
-            modifier = Modifier.size(16.dp)
-        )
-        Spacer(modifier = Modifier.width(10.dp))
         Text(
-            text = label,
+            label,
             style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
-            modifier = Modifier.width(130.dp)
+            modifier = Modifier.weight(0.4f)
         )
+        Spacer(Modifier.width(12.dp))
         Text(
-            text = value,
-            style = MaterialTheme.typography.bodySmall,
-            fontWeight = FontWeight.SemiBold,
-            color = MaterialTheme.colorScheme.onSurface
+            if (missing) "Not added" else value.orEmpty(),
+            style = if (missing) MaterialTheme.typography.bodyMedium else MaterialTheme.typography.titleSmall,
+            color = if (missing) MaterialTheme.colorScheme.onSurfaceVariant else MaterialTheme.colorScheme.onSurface,
+            textAlign = TextAlign.End,
+            modifier = Modifier.weight(0.6f)
         )
     }
 }
