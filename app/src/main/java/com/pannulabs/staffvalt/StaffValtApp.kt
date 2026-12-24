@@ -5,6 +5,7 @@ import com.pannulabs.staffvalt.data.drive.GoogleAuthManager
 import com.pannulabs.staffvalt.data.drive.GoogleDriveService
 import com.pannulabs.staffvalt.data.local.AppDatabase
 import com.pannulabs.staffvalt.data.local.LegacyDataMigrator
+import com.pannulabs.staffvalt.data.local.Onboarding
 import com.pannulabs.staffvalt.data.repository.DocumentRepository
 import com.pannulabs.staffvalt.security.EncryptedFileStore
 import com.pannulabs.staffvalt.security.KeyVault
@@ -41,6 +42,7 @@ class AppContainer(app: Application) {
         DocumentRepository(database.documentDao(), driveService, authManager, fileStore)
     }
     val syncScheduler = SyncScheduler(app)
+    val onboarding = Onboarding(app)
 
     /** Completes once data from the first, unencrypted version of the app has been moved over. */
     val ready: Deferred<Unit> = appScope.async(Dispatchers.IO) {

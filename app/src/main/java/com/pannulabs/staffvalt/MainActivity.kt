@@ -19,6 +19,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.pannulabs.staffvalt.security.AppLock
 import com.pannulabs.staffvalt.sync.ExpiryReminderWorker
 import com.pannulabs.staffvalt.ui.screens.LockScreen
+import com.pannulabs.staffvalt.ui.screens.OnboardingScreen
 import com.pannulabs.staffvalt.ui.screens.VaultHomeScreen
 import com.pannulabs.staffvalt.ui.theme.StaffVaultTheme
 import com.pannulabs.staffvalt.ui.viewmodel.VaultViewModel
@@ -38,7 +39,10 @@ class MainActivity : FragmentActivity() {
             StaffVaultTheme {
                 Surface(modifier = Modifier.fillMaxSize()) {
                     val locked by appLock.locked.collectAsStateWithLifecycle()
-                    if (locked) {
+                    val onboarding by application.container.onboarding.needed.collectAsStateWithLifecycle()
+                    if (onboarding) {
+                        OnboardingScreen(viewModel = vaultViewModel, onFinish = ::finishOnboarding)
+                    } else if (locked) {
                         LockScreen(onUnlock = { appLock.authenticate() })
                     } else {
                         AskForNotifications()
@@ -51,7 +55,13 @@ class MainActivity : FragmentActivity() {
 
     override fun onStart() {
         super.onStart()
-        appLock.onStart()
+        // The welcome screens show nothing from the vault, so the lock waits until they are done.
+        if (!application.container.onboarding.needed.value) appLock.onStart()
+    }
+
+    private fun finishOnboarding() {
+        application.container.onboarding.finish()
+        appLock.authenticate()
     }
 
     override fun onStop() {
