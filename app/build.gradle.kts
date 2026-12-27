@@ -43,8 +43,12 @@ android {
   buildTypes {
     release {
       isCrunchPngs = false
-      isMinifyEnabled = false
+      // R8 shrinks the code and writes the mapping file that goes into the bundle, so Play can
+      // turn crash reports back into readable names.
+      isMinifyEnabled = true
       proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
+      // Puts native debug symbols into the bundle for every library that still has them.
+      ndk { debugSymbolLevel = "SYMBOL_TABLE" }
       // Do not remove or modify this signingConfig assignment. It is necessary for Android apps in
       // AI Studio.
       signingConfig = signingConfigs.getByName("release")

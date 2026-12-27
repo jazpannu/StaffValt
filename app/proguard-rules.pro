@@ -1,21 +1,16 @@
-# Add project specific ProGuard rules here.
-# You can control the set of applied configuration files using the
-# proguardFiles setting in build.gradle.
-#
-# For more details, see
-#   http://developer.android.com/guide/developing/tools/proguard.html
+# Rules for the shrunk release build, on top of proguard-android-optimize.txt.
+# The libraries the app uses (Room, SQLCipher, WorkManager, ML Kit, OkHttp) ship their own.
 
-# If your project uses WebView with JS, uncomment the following
-# and specify the fully qualified class name to the JavaScript interface
-# class:
-#-keepclassmembers class fqcn.of.javascript.interface.for.webview {
-#   public *;
-#}
+# Keep line numbers so crash reports in Play Console point at the right line. The mapping file in
+# the bundle restores the original file names.
+-keepattributes SourceFile,LineNumberTable
+-renamesourcefileattribute SourceFile
 
-# Uncomment this to preserve the line number information for
-# debugging stack traces.
-#-keepattributes SourceFile,LineNumberTable
+# OkHttp can use these other TLS providers when an app adds them. This app uses Android's own.
+-dontwarn org.bouncycastle.jsse.**
+-dontwarn org.conscrypt.**
+-dontwarn org.openjsse.**
 
-# If you keep the line number information, uncomment this to
-# hide the original source file name.
-#-renamesourcefileattribute SourceFile
+# ML Kit (the document scanner) creates these classes by name through their empty constructor.
+# Its own rules keep only the class, so without this the scan button crashes the app.
+-keep class * implements com.google.firebase.components.ComponentRegistrar { <init>(); }
