@@ -6,6 +6,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsNotEnabled
+import androidx.compose.ui.test.junit4.StateRestorationTester
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithTag
@@ -13,6 +14,7 @@ import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performTextInput
+import androidx.test.espresso.Espresso
 import com.pannulabs.staffvalt.ui.components.AddDocumentSheet
 import com.pannulabs.staffvalt.ui.theme.StaffVaultTheme
 import com.pannulabs.staffvalt.ui.viewmodel.AddPreset
@@ -32,6 +34,8 @@ class AddDocumentSheetTest {
     @get:Rule
     val compose = createComposeRule()
 
+    private val restoration = StateRestorationTester(compose)
+
     private var saving by mutableStateOf(false)
     private var error by mutableStateOf<String?>(null)
     private var closes = 0
@@ -39,7 +43,7 @@ class AddDocumentSheetTest {
 
     @Before
     fun open() {
-        compose.setContent {
+        restoration.setContent {
             StaffVaultTheme {
                 AddDocumentSheet(
                     preset = AddPreset(),
@@ -56,6 +60,11 @@ class AddDocumentSheetTest {
 
     private fun close() {
         compose.onNodeWithContentDescription("Close").performClick()
+        compose.waitForIdle()
+    }
+
+    private fun pressBack() {
+        Espresso.pressBack()
         compose.waitForIdle()
     }
 
@@ -82,6 +91,28 @@ class AddDocumentSheetTest {
         close()
         compose.onNodeWithText("Discard").performClick()
         assertEquals(1, closes)
+    }
+
+    @Test
+    fun backAsksBeforeDiscarding() {
+        compose.onNodeWithTag("doc_title_input").performScrollTo().performTextInput("My order")
+        pressBack()
+        assertEquals(0, closes)
+        compose.onNodeWithText("Keep editing").performClick()
+        compose.onNodeWithText("My order").assertExists()
+    }
+
+    @Test
+    fun backClosesAnEmptyForm() {
+        pressBack()
+        assertEquals(1, closes)
+    }
+
+    @Test
+    fun typedDetailsSurviveTurningThePhone() {
+        compose.onNodeWithTag("doc_title_input").performScrollTo().performTextInput("My order")
+        restoration.emulateSavedInstanceStateRestore()
+        compose.onNodeWithText("My order").assertExists()
     }
 
     @Test

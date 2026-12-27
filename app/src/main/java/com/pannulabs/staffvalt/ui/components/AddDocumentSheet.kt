@@ -5,6 +5,7 @@ import android.content.Context
 import android.net.Uri
 import android.provider.OpenableColumns
 import android.widget.Toast
+import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.IntentSenderRequest
 import androidx.activity.result.PickVisualMediaRequest
@@ -57,6 +58,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.ModalBottomSheetProperties
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.SheetValue
 import androidx.compose.material3.Surface
@@ -72,6 +74,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -128,25 +131,26 @@ fun AddDocumentSheet(
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
-    var category by remember { mutableStateOf(preset.folder?.category ?: preset.category) }
-    var folder by remember { mutableStateOf(preset.folder ?: DocFolder.of(category).first()) }
-    var docType by remember { mutableStateOf(preset.docType ?: folder.types.first()) }
-    var customType by remember { mutableStateOf("") }
-    var useCustomType by remember { mutableStateOf(false) }
+    // Saveable, so turning the phone or switching the theme keeps what was typed.
+    var category by rememberSaveable { mutableStateOf(preset.folder?.category ?: preset.category) }
+    var folder by rememberSaveable { mutableStateOf(preset.folder ?: DocFolder.of(category).first()) }
+    var docType by rememberSaveable { mutableStateOf(preset.docType ?: folder.types.first()) }
+    var customType by rememberSaveable { mutableStateOf("") }
+    var useCustomType by rememberSaveable { mutableStateOf(false) }
 
-    var title by remember { mutableStateOf("") }
-    var documentNumber by remember { mutableStateOf("") }
-    var issuingAuthority by remember { mutableStateOf("") }
-    var issueDate by remember { mutableStateOf("") }
-    var notes by remember { mutableStateOf("") }
-    var autoSyncToDrive by remember { mutableStateOf(isGoogleConnected) }
+    var title by rememberSaveable { mutableStateOf("") }
+    var documentNumber by rememberSaveable { mutableStateOf("") }
+    var issuingAuthority by rememberSaveable { mutableStateOf("") }
+    var issueDate by rememberSaveable { mutableStateOf("") }
+    var notes by rememberSaveable { mutableStateOf("") }
+    var autoSyncToDrive by rememberSaveable { mutableStateOf(isGoogleConnected) }
 
-    var fileUri by remember { mutableStateOf<Uri?>(null) }
-    var fileName by remember { mutableStateOf<String?>(null) }
-    var mimeType by remember { mutableStateOf<String?>(null) }
-    var scanUri by remember { mutableStateOf<Uri?>(null) }
-    var pageCount by remember { mutableIntStateOf(0) }
-    var idSides by remember { mutableIntStateOf(0) }
+    var fileUri by rememberSaveable { mutableStateOf<Uri?>(null) }
+    var fileName by rememberSaveable { mutableStateOf<String?>(null) }
+    var mimeType by rememberSaveable { mutableStateOf<String?>(null) }
+    var scanUri by rememberSaveable { mutableStateOf<Uri?>(null) }
+    var pageCount by rememberSaveable { mutableIntStateOf(0) }
+    var idSides by rememberSaveable { mutableIntStateOf(0) }
 
     val effectiveType = if (useCustomType && customType.isNotBlank()) customType.trim() else docType
     val isService = category == DocumentCategory.SERVICE
@@ -159,7 +163,7 @@ fun AddDocumentSheet(
     }
 
     // Closing the form by accident must not lose a scan or typed details.
-    var askDiscard by remember { mutableStateOf(false) }
+    var askDiscard by rememberSaveable { mutableStateOf(false) }
     val saving by rememberUpdatedState(isSaving)
     val sheetState = rememberModalBottomSheetState(
         skipPartiallyExpanded = true,
@@ -286,8 +290,10 @@ fun AddDocumentSheet(
             }
     }
 
+    var scanOffered by rememberSaveable { mutableStateOf(false) }
     LaunchedEffect(Unit) {
-        if (preset.startScan) {
+        if (preset.startScan && !scanOffered) {
+            scanOffered = true
             if (preset.folder == DocFolder.IDENTITY) startIdScan() else startScan()
         }
     }
@@ -333,12 +339,19 @@ fun AddDocumentSheet(
         )
     }
 
+    fun close() {
+        scope.launch { sheetState.hide() }.invokeOnCompletion { if (!sheetState.isVisible) dismiss() }
+    }
+
     ModalBottomSheet(
         onDismissRequest = dismiss,
         sheetState = sheetState,
+        // The sheet's own Back handling closes it without asking about unsaved details.
+        properties = ModalBottomSheetProperties(shouldDismissOnBackPress = false),
         containerColor = MaterialTheme.colorScheme.background,
         modifier = modifier
     ) {
+        BackHandler { close() }
         Row(
             modifier = Modifier.fillMaxWidth().padding(start = 20.dp, end = 8.dp),
             verticalAlignment = Alignment.CenterVertically
@@ -348,9 +361,7 @@ fun AddDocumentSheet(
                 style = MaterialTheme.typography.headlineSmall,
                 modifier = Modifier.weight(1f).semantics { heading() }
             )
-            IconButton(
-                onClick = { scope.launch { sheetState.hide() }.invokeOnCompletion { if (!sheetState.isVisible) dismiss() } }
-            ) { Icon(Icons.Default.Close, contentDescription = "Close") }
+            IconButton(onClick = { close() }) { Icon(Icons.Default.Close, contentDescription = "Close") }
         }
 
         Column(
