@@ -1,5 +1,6 @@
 package com.pannulabs.staffvalt.ui.screens
 
+import android.content.Intent
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.IntentSenderRequest
@@ -50,6 +51,7 @@ import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.runtime.setValue
@@ -60,7 +62,9 @@ import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
 import androidx.compose.ui.input.nestedscroll.NestedScrollSource
 import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.platform.LocalConfiguration
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.pannulabs.staffvalt.data.model.DocFolder
@@ -69,10 +73,13 @@ import com.pannulabs.staffvalt.data.repository.RestoreState
 import com.pannulabs.staffvalt.ui.components.AddDocumentSheet
 import com.pannulabs.staffvalt.ui.components.BackupSettingsSheet
 import com.pannulabs.staffvalt.ui.components.DocumentDetailSheet
+import com.pannulabs.staffvalt.ui.components.launchWithFile
 import com.pannulabs.staffvalt.ui.theme.StatusBarIcons
+import com.pannulabs.staffvalt.ui.viewer.DocumentViewer
 import com.pannulabs.staffvalt.ui.viewmodel.AddPreset
 import com.pannulabs.staffvalt.ui.viewmodel.VaultViewModel
 import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.launch
 
 enum class HomeTab(val label: String, val selectedIcon: ImageVector, val icon: ImageVector) {
     HOME("Home", Icons.Filled.Home, Icons.Outlined.Home),
@@ -99,6 +106,8 @@ fun VaultHomeScreen(
     showNoScreenLockWarning: Boolean = false
 ) {
     val snackbarHostState = remember { SnackbarHostState() }
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
 
     val accountState by viewModel.accountState.collectAsStateWithLifecycle()
     val documents by viewModel.allDocuments.collectAsStateWithLifecycle()
@@ -107,6 +116,8 @@ fun VaultHomeScreen(
     val restoreState by viewModel.restoreState.collectAsStateWithLifecycle()
     val searchQuery by viewModel.searchQuery.collectAsStateWithLifecycle()
     val selectedDocument by viewModel.selectedDocument.collectAsStateWithLifecycle()
+    val viewer by viewModel.viewer.collectAsStateWithLifecycle()
+    val viewerDocument = selectedDocument.takeIf { viewer != null }
     val showAddDialog by viewModel.showAddDialog.collectAsStateWithLifecycle()
     val addPreset by viewModel.addPreset.collectAsStateWithLifecycle()
     val isSaving by viewModel.isSaving.collectAsStateWithLifecycle()
@@ -160,7 +171,8 @@ fun VaultHomeScreen(
         },
         homeListState = homeListState,
         snackbarHostState = snackbarHostState,
-        modifier = modifier
+        // The viewer covers this screen, so screen readers should not find it underneath.
+        modifier = if (viewerDocument != null) modifier.clearAndSetSemantics { } else modifier
     ) { shownTab, folder ->
         when {
             folder != null -> FolderScreen(
@@ -213,14 +225,35 @@ fun VaultHomeScreen(
         )
     }
 
-    selectedDocument?.let { doc ->
+    selectedDocument?.takeIf { viewer == null }?.let { doc ->
         DocumentDetailSheet(
             document = doc,
+            onOpen = { viewModel.openViewer(it) },
             onDismiss = { viewModel.selectedDocumentId.value = null },
             onSyncNow = { id -> viewModel.syncSingleDocument(id) },
             loadAttachment = { viewModel.loadAttachment(it) },
             exportForSharing = { viewModel.exportForSharing(it) },
             onDelete = { d, alsoFromDrive -> viewModel.deleteDocument(d, alsoFromDrive) }
+        )
+    }
+
+    val shownFile = viewer
+    if (viewerDocument != null && shownFile != null) {
+        DocumentViewer(
+            title = viewerDocument.title,
+            state = shownFile,
+            onClose = { viewModel.closeViewer() },
+            onShare = {
+                scope.launch {
+                    context.launchWithFile(Intent.ACTION_SEND, viewerDocument) { viewModel.exportForSharing(it) }
+                }
+            },
+            onPassword = { viewModel.openViewer(viewerDocument, it) },
+            onOpenElsewhere = {
+                scope.launch {
+                    context.launchWithFile(Intent.ACTION_VIEW, viewerDocument) { viewModel.exportForSharing(it) }
+                }
+            }
         )
     }
 

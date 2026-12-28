@@ -1,8 +1,6 @@
 package com.pannulabs.staffvalt.ui.components
 
 import android.content.Intent
-import android.graphics.Bitmap
-import android.graphics.BitmapFactory
 import android.net.Uri
 import android.widget.Toast
 import androidx.compose.foundation.BorderStroke
@@ -26,7 +24,6 @@ import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.OpenInNew
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.CloudDone
 import androidx.compose.material.icons.filled.CloudUpload
@@ -35,6 +32,7 @@ import androidx.compose.material.icons.filled.ErrorOutline
 import androidx.compose.material.icons.filled.Image
 import androidx.compose.material.icons.filled.PictureAsPdf
 import androidx.compose.material.icons.filled.Share
+import androidx.compose.material.icons.filled.Visibility
 import androidx.compose.material.icons.outlined.Delete
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
@@ -72,12 +70,12 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import androidx.core.content.FileProvider
 import com.pannulabs.staffvalt.data.model.DocFolder
 import com.pannulabs.staffvalt.data.model.DocumentCategory
 import com.pannulabs.staffvalt.data.model.DocumentEntity
 import com.pannulabs.staffvalt.data.model.SyncStatus
 import com.pannulabs.staffvalt.ui.theme.vaultColors
+import com.pannulabs.staffvalt.ui.viewer.decodePhoto
 import java.io.File
 import java.util.Locale
 import kotlinx.coroutines.Dispatchers
@@ -89,6 +87,7 @@ import kotlinx.coroutines.withContext
 fun DocumentDetailSheet(
     document: DocumentEntity,
     onDismiss: () -> Unit,
+    onOpen: (DocumentEntity) -> Unit,
     onSyncNow: (Long) -> Unit,
     onDelete: (DocumentEntity, Boolean) -> Unit,
     loadAttachment: suspend (DocumentEntity) -> ByteArray?,
@@ -102,7 +101,7 @@ fun DocumentDetailSheet(
         value = if (isImage) {
             try {
                 loadAttachment(document)?.let { bytes ->
-                    withContext(Dispatchers.Default) { decodeSampled(bytes, 1080)?.asImageBitmap() }
+                    withContext(Dispatchers.Default) { decodePhoto(bytes, 2160)?.asImageBitmap() }
                 }
             } catch (e: Exception) {
                 null
@@ -112,30 +111,6 @@ fun DocumentDetailSheet(
         }
     }
 
-    // Decrypts the attachment to a temporary copy and hands it to another app.
-    fun launchWithFile(action: String) {
-        scope.launch {
-            try {
-                val file = exportForSharing(document)
-                val uri = FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", file)
-                val mime = document.mimeType ?: "application/octet-stream"
-                val intent = Intent(action).apply {
-                    if (action == Intent.ACTION_SEND) {
-                        type = mime
-                        putExtra(Intent.EXTRA_STREAM, uri)
-                        putExtra(Intent.EXTRA_SUBJECT, document.title)
-                    } else {
-                        setDataAndType(uri, mime)
-                    }
-                    addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
-                }
-                val chooserTitle = if (action == Intent.ACTION_SEND) "Share document" else "Open with"
-                context.startActivity(Intent.createChooser(intent, chooserTitle))
-            } catch (e: Exception) {
-                Toast.makeText(context, "Could not open the file: ${e.message}", Toast.LENGTH_LONG).show()
-            }
-        }
-    }
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     var showDeleteConfirm by remember { mutableStateOf(false) }
     var alsoDeleteFromDrive by remember { mutableStateOf(true) }
@@ -146,7 +121,7 @@ fun DocumentDetailSheet(
 
     fun share() {
         if (document.localFilePath != null) {
-            launchWithFile(Intent.ACTION_SEND)
+            scope.launch { context.launchWithFile(Intent.ACTION_SEND, document, exportForSharing) }
             return
         }
         val sendIntent = Intent(Intent.ACTION_SEND).apply {
@@ -197,7 +172,7 @@ fun DocumentDetailSheet(
             }
 
             if (hasFile) {
-                FilePreview(document, preview, isImage, onOpen = { launchWithFile(Intent.ACTION_VIEW) })
+                FilePreview(document, preview, isImage, onOpen = { onOpen(document) })
             }
 
             // What people open a document for comes first: reading it and sending it to an office.
@@ -205,8 +180,8 @@ fun DocumentDetailSheet(
                 if (hasFile) {
                     SheetButton(
                         "Open",
-                        Icons.AutoMirrored.Filled.OpenInNew,
-                        onClick = { launchWithFile(Intent.ACTION_VIEW) },
+                        Icons.Default.Visibility,
+                        onClick = { onOpen(document) },
                         modifier = Modifier.weight(1f).testTag("open_file_button")
                     )
                 }
@@ -462,13 +437,4 @@ private fun formatFileSize(bytes: Long): String {
     } else {
         String.format(Locale.getDefault(), "%.1f KB", kb)
     }
-}
-
-/** Decodes an image no larger than about [maxSide] pixels on its longest side, to save memory. */
-private fun decodeSampled(bytes: ByteArray, maxSide: Int): Bitmap? {
-    val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
-    BitmapFactory.decodeByteArray(bytes, 0, bytes.size, bounds)
-    var sample = 1
-    while (bounds.outWidth / (sample * 2) >= maxSide || bounds.outHeight / (sample * 2) >= maxSide) sample *= 2
-    return BitmapFactory.decodeByteArray(bytes, 0, bytes.size, BitmapFactory.Options().apply { inSampleSize = sample })
 }
