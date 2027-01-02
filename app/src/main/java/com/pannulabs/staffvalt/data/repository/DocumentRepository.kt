@@ -14,8 +14,14 @@ import com.pannulabs.staffvalt.data.model.DocumentEntity
 import com.pannulabs.staffvalt.data.model.SyncStatus
 import com.pannulabs.staffvalt.security.EncryptedFileStore
 import com.pannulabs.staffvalt.security.FileNames
+import com.pannulabs.staffvalt.ui.viewer.DocumentPages
+import com.pannulabs.staffvalt.ui.viewer.PdfPages
+import com.pannulabs.staffvalt.ui.viewer.PhotoPages
+import com.pannulabs.staffvalt.ui.viewer.UnsupportedDocumentException
+import com.pannulabs.staffvalt.ui.viewer.decodePhoto
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -362,6 +368,32 @@ class DocumentRepository(
         fileStore.exportForSharing(file, name)
     }
 
+    /**
+     * Opens an attachment for the in-app viewer. What it is gets read from the file itself, since
+     * the type recorded for it can be missing or wrong.
+     */
+    suspend fun openForViewing(document: DocumentEntity, password: String?): DocumentPages =
+        // Not cancellable, so an opened document always reaches the caller, who closes it.
+        withContext(NonCancellable + Dispatchers.IO) {
+            val file = document.localFilePath?.let { File(it) }?.takeIf { it.exists() }
+                ?: throw IOException("No file attached")
+            val start = ByteArray(1024)
+            val length = fileStore.openPlaintext(file).use { input ->
+                var read = 0
+                while (read < start.size) {
+                    val n = input.read(start, read, start.size - read)
+                    if (n < 0) break
+                    read += n
+                }
+                read
+            }
+            if (String(start, 0, length, Charsets.ISO_8859_1).contains("%PDF-")) {
+                PdfPages.open(fileStore.openForViewing(file), password)
+            } else {
+                PhotoPages(decodePhoto(fileStore.readAll(file), MAX_PHOTO_SIDE) ?: throw UnsupportedDocumentException())
+            }
+        }
+
     /** Reads an attachment's decrypted bytes, for showing image previews. */
     suspend fun readAttachment(document: DocumentEntity): ByteArray? = withContext(Dispatchers.IO) {
         val file = document.localFilePath?.let { File(it) }?.takeIf { it.exists() } ?: return@withContext null
@@ -370,5 +402,10 @@ class DocumentRepository(
 
     suspend fun documentsWithExpiry(): List<DocumentEntity> = withContext(Dispatchers.IO) {
         documentDao.getDocumentsWithExpiry()
+    }
+
+    private companion object {
+        /** Enough to read small print on a scanned card without filling the phone's memory. */
+        const val MAX_PHOTO_SIDE = 4096
     }
 }

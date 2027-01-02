@@ -10,6 +10,9 @@ one locked vault on the phone, with an optional backup to the user's own Google 
   connecting Google Drive (which can be skipped). People updating the app don't see it.
 - Add a document with its type, number, issuing authority, issue and expiry dates, notes, and a
   photo or file (PDF, image, Word).
+- **Built-in viewer:** PDFs and photos open inside the app, with pinch, double-tap and button zoom.
+  Password-protected PDFs ask for their password on Android 15, and on Android 11 to 14 with recent
+  Google Play system updates. Other files (such as Word) can still be opened in another app.
 - Search and filter by category and document type.
 - **Security:** files are encrypted on the phone (AES-256-GCM, streamed in 64 KB segments) and the
   database is encrypted with SQLCipher. Both keys are random and wrapped by a key in the Android
@@ -35,7 +38,7 @@ app/src/main/java/com/pannulabs/staffvalt/
   data/drive/              GoogleAuthManager (AuthorizationClient), GoogleDriveService (REST)
   data/repository/         DocumentRepository: saving, syncing, sharing, deleting
   sync/                    DriveSyncWorker, SyncScheduler, ExpiryReminderWorker
-  ui/                      Compose screens, components, theme, VaultViewModel
+  ui/                      Compose screens, components, theme, document viewer, VaultViewModel
 app/schemas/               Room schema history (used for migrations)
 ```
 

@@ -2,7 +2,9 @@ package com.pannulabs.staffvalt.security
 
 import android.content.Context
 import android.net.Uri
+import android.os.ParcelFileDescriptor
 import java.io.File
+import java.io.FileOutputStream
 import java.io.InputStream
 import java.util.UUID
 
@@ -48,6 +50,28 @@ class EncryptedFileStore(private val context: Context, private val keyVault: Key
         val out = File(File(shareDir, UUID.randomUUID().toString()).apply { mkdirs() }, safe)
         openPlaintext(file).use { input -> out.outputStream().use { input.copyTo(it) } }
         return out
+    }
+
+    /**
+     * Decrypts [file] for Android's PDF engine, which needs a real file. The copy is deleted before
+     * anything is written to it, so it can only be read through the returned descriptor and is gone
+     * once that is closed, even if the app is killed.
+     */
+    fun openForViewing(file: File): ParcelFileDescriptor {
+        val copy = File(shareDir, UUID.randomUUID().toString())
+        val descriptor = ParcelFileDescriptor.open(
+            copy, ParcelFileDescriptor.MODE_CREATE or ParcelFileDescriptor.MODE_READ_WRITE
+        )
+        try {
+            copy.delete()
+            // Not closed here, because that would close the descriptor too.
+            val out = FileOutputStream(descriptor.fileDescriptor)
+            openPlaintext(file).use { it.copyTo(out) }
+            return descriptor
+        } catch (e: Exception) {
+            descriptor.close()
+            throw e
+        }
     }
 
     fun clearSharedCopies() {

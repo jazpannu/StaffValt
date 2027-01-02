@@ -19,16 +19,25 @@ import com.pannulabs.staffvalt.data.model.ExpiryRules
 import com.pannulabs.staffvalt.data.model.SyncStatus
 import com.pannulabs.staffvalt.data.repository.RestoreState
 import com.pannulabs.staffvalt.sync.SyncScheduler
+import com.pannulabs.staffvalt.ui.viewer.PdfPages
+import com.pannulabs.staffvalt.ui.viewer.PdfPasswordException
+import com.pannulabs.staffvalt.ui.viewer.UnsupportedDocumentException
+import com.pannulabs.staffvalt.ui.viewer.ViewerState
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asSharedFlow
+import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import java.io.File
 
@@ -320,9 +329,53 @@ class VaultViewModel(application: Application) : AndroidViewModel(application) {
         val path = uri.path ?: return
         val cache = getApplication<Application>().cacheDir.canonicalPath
         val file = File(path)
-        viewModelScope.launch(kotlinx.coroutines.Dispatchers.IO) {
+        viewModelScope.launch(Dispatchers.IO) {
             if (file.canonicalPath.startsWith(cache + File.separator)) file.delete()
         }
+    }
+
+    private val _viewer = MutableStateFlow<ViewerState?>(null)
+
+    /** The open document's file in the in-app viewer, or null when the viewer is closed. */
+    val viewer: StateFlow<ViewerState?> = _viewer.asStateFlow()
+    private var viewerJob: Job? = null
+
+    fun openViewer(document: DocumentEntity, password: String? = null) {
+        val wrongTries = (_viewer.value as? ViewerState.NeedsPassword)?.wrongTries ?: 0
+        closeViewer()
+        _viewer.value = ViewerState.Loading
+        viewerJob = viewModelScope.launch {
+            val state = try {
+                ViewerState.Ready(repository.openForViewing(document, password))
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: PdfPasswordException) {
+                if (PdfPages.canUsePasswords) ViewerState.NeedsPassword(if (password == null) 0 else wrongTries + 1)
+                else ViewerState.Failed("This PDF has a password, and this phone's Android version can't unlock it here.")
+            } catch (e: UnsupportedDocumentException) {
+                ViewerState.Failed("StaffVault shows PDFs and photos. This is another kind of file.")
+            } catch (e: OutOfMemoryError) {
+                ViewerState.Failed("The file is too large to show on this phone.")
+            } catch (e: Exception) {
+                ViewerState.Failed("The file could not be read. It may be damaged.")
+            }
+            if (isActive) _viewer.value = state else close(state)
+        }
+    }
+
+    fun closeViewer() {
+        viewerJob?.cancel()
+        close(_viewer.value)
+        _viewer.value = null
+    }
+
+    /** Closing waits for a page that is being drawn, so it is done off the main thread. */
+    private fun close(state: ViewerState?) {
+        if (state is ViewerState.Ready) container.appScope.launch(Dispatchers.IO) { state.pages.close() }
+    }
+
+    override fun onCleared() {
+        closeViewer()
     }
 
     suspend fun exportForSharing(document: DocumentEntity): File = repository.exportForSharing(document)
